@@ -62,6 +62,9 @@ _EMENDAS = [
 _FINAL_POSICIONAL = re.compile(
     r"(?P<cc>.{10})(?P<protocolo>PAG\d{10}) (?P<forma>PIX|TED|BOL)(?P<via>[12])$"
 )
+# linha inteira, só que com o campo de protocolo em branco
+_FINAL_SEM_PROTOCOLO = re.compile(r" {14}(?:PIX|TED|BOL)[12]$")
+_LARGURA_POSICIONAL = 103
 _CORPO_SEM_DOCUMENTO = 8 + 13 + 40
 _CORPOS_COM_DOCUMENTO = (8 + 13 + 14 + 40, 8 + 14 + 14 + 40)  # normal e com hífen extra
 
@@ -124,6 +127,8 @@ def _ler_posicional(linha: str, arquivo: str, numero: int) -> RegistroBruto | st
     """Devolve o registro ou o motivo da rejeição."""
     final = _FINAL_POSICIONAL.search(linha)
     if final is None:
+        if len(linha) >= _LARGURA_POSICIONAL and _FINAL_SEM_PROTOCOLO.search(linha):
+            return "sem_protocolo"
         return "linha_posicional_truncada"
     corpo = linha[: final.start()]
     if len(corpo) == _CORPO_SEM_DOCUMENTO:

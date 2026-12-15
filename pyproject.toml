@@ -4,10 +4,17 @@ version = "0.1.0"
 description = "Agente de comprovantes: decide entre enviar, pedir informação ou escalar."
 requires-python = ">=3.12"
 dependencies = [
+    "duckdb>=2.0.1",
     "lxml>=5.3",
     "openpyxl>=3.1.5",
+    "pyarrow>=26.0.1",
     "pydantic>=2.9",
+    "pydantic-settings>=2.16.4",
+    "typer>=0.29.3",
 ]
+
+[project.scripts]
+agente = "agente_comprovantes.cli:app"
 
 [dependency-groups]
 dev = [
@@ -39,6 +46,10 @@ python_version = "3.12"
 strict = true
 mypy_path = "src"
 files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["pyarrow"]  # não publica tipos
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

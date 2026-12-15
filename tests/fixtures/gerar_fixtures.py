@@ -196,7 +196,25 @@ def gerar_excel() -> None:
     livro.save(PASTA / "c1.xlsx")
 
 
+def gerar_cadastros() -> None:
+    livro = openpyxl.Workbook()
+    aba = livro.active
+    assert aba is not None
+    aba.title = "fornecedores"
+    aba.append(["razao_social", "cnpj", "centro_custo_padrao"])
+    aba.append(["Alfa Serviços Ltda", "99.000.001/0001-00", "CC-TST-01"])
+    aba.append(["Beta Materiais S.A.", "99.000.002/0001-00", "CC-TST-02"])
+    aba.append(["Homônimo Ltda", "99.000.008/0001-00", "CC-TST-01"])
+    aba.append(["Homonimo LTDA", "99.000.009/0001-00", "CC-TST-02"])
+    centros = livro.create_sheet("centros_de_custo")
+    centros.append(["codigo", "descricao", "area_dona", "restrito"])
+    centros.append(["CC-TST-01", "Teste 1", "Area A", "não"])
+    centros.append(["CC-TST-02", "Teste 2", "Area B", "não"])
+    livro.save(PASTA / "d1.xlsx")
+
+
 if __name__ == "__main__":
+    gerar_cadastros()
     gerar_txt()
     gerar_defeitos_extras()
     gerar_xml()

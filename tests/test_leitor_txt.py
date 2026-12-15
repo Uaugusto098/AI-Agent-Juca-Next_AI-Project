@@ -77,3 +77,16 @@ def test_posicional_com_data_ou_valor_em_branco_vira_campo_vazio() -> None:
     assert (sem_data.data, sem_data.protocolo) == (None, "PAG2026000014")
     assert (sem_valor.valor, sem_valor.data) == (None, "20261014")
     assert not resultado.rejeitadas
+
+
+def test_posicional_inteiro_com_protocolo_em_branco_nao_e_truncada(tmp_path: Path) -> None:
+    linha = f"20261014{100:013d}{'99000005000100'}{'EPSILON ME':<40}{'CC-TST-01':<10}{'':<14}PIX1"
+    arquivo = tmp_path / "x.txt"
+    arquivo.write_text(f"{linha}\n{linha[:60]}\n", encoding="utf-8")
+
+    resultado = ler_txt(arquivo)
+
+    assert [r.motivo for r in resultado.rejeitadas] == [
+        "sem_protocolo",
+        "linha_posicional_truncada",
+    ]
