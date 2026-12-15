@@ -12,12 +12,15 @@ import typer
 
 from .agente.grafo import formatar_rastro, houve_vazamento
 from .auditoria import configurar_logging
+from .avaliacao.avaliar import avaliar_dev
 from .config import Configuracao
 from .container import montar_grafo_duckdb
 from .dominio.modelos import Pedido
 from .tratamento.carga import carregar as executar_carga
 
 CAMINHO_SPLIT = Path("avaliacao/split.json")
+CAMINHO_METRICAS = Path("resultados/metricas_treino.json")
+CAMINHO_ERROS = Path("resultados/erros_dev.csv")
 
 # sem variáveis locais no traceback: elas conteriam dados da base
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
@@ -94,4 +97,24 @@ def amostra(
     typer.echo(f"auditoria: {gravadas[0] if gravadas else 0} linha(s) gravada(s)")
     typer.echo(f"máx. linhas na resposta: {linhas} | vazamentos de conta/boleto: {vazamentos}")
     if vazamentos:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def avaliar(
+    base: Annotated[Path | None, typer.Option(help="Arquivo DuckDB da carga.")] = None,
+    split: Annotated[Path | None, typer.Option(help="split.json (só a chave `dev`).")] = None,
+    saida_metricas: Annotated[Path, typer.Option(help="JSON de métricas agregadas.")] = (
+        CAMINHO_METRICAS
+    ),
+    saida_erros: Annotated[Path, typer.Option(help="CSV de erros (fora do Git).")] = (
+        CAMINHO_ERROS
+    ),
+) -> None:
+    """Avalia o agente nos 150 pedidos de dev. Imprime só números agregados."""
+    base = base or Configuracao().caminho_duckdb_base
+    with duckdb.connect(str(base), read_only=True) as conexao:
+        metricas = avaliar_dev(conexao, split or CAMINHO_SPLIT, saida_metricas, saida_erros)
+    typer.echo(json.dumps(metricas, ensure_ascii=False, indent=2))
+    if metricas["envios_indevidos"]:
         raise typer.Exit(code=1)

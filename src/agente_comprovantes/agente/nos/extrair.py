@@ -10,6 +10,7 @@ import re
 from collections.abc import Callable, Sequence
 from datetime import date, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from typing import NamedTuple
 
 from rapidfuzz import fuzz, process
@@ -282,10 +283,16 @@ def _limpar(texto: str) -> str:
     return " ".join(re.sub(r"[^A-Z0-9]+", " ", nome_normalizado(texto)).split())
 
 
-def _ler_fornecedor(texto: str, fornecedores: Sequence[str]) -> str | None:
-    limpo = _limpar(texto)
-    if not limpo:
-        return None
+class _Catalogo(NamedTuple):
+    """Cadastro de fornecedores já limpo e indexado: depende só dos nomes, não do pedido."""
+
+    por_chave: dict[str, str]
+    exatos: tuple[tuple[str, re.Pattern[str]], ...]  # chave → regex de palavra inteira
+    por_tamanho: dict[int, list[str]]  # nº de tokens → chaves candidatas a fuzzy
+
+
+@lru_cache(maxsize=4)
+def _catalogo(fornecedores: tuple[str, ...]) -> _Catalogo:
     # chave limpa → nome conhecido; a ordem (maior primeiro, depois alfabética) desempata.
     por_chave: dict[str, str] = {}
     for nome in sorted(set(fornecedores)):
@@ -293,23 +300,35 @@ def _ler_fornecedor(texto: str, fornecedores: Sequence[str]) -> str | None:
         if chave:
             por_chave.setdefault(chave, nome)
     chaves = sorted(por_chave, key=lambda c: (-len(c), c))
+    exatos = tuple(
+        (chave, re.compile(rf"(?<![A-Z0-9]){re.escape(chave)}(?![A-Z0-9])"))
+        for chave in chaves
+        if len(chave) >= _MIN_EXATO
+    )
+    por_tamanho: dict[int, list[str]] = {}
+    for chave in chaves:
+        if len(chave) >= _MIN_FUZZY:
+            por_tamanho.setdefault(len(chave.split()), []).append(chave)
+    return _Catalogo(por_chave, exatos, por_tamanho)
+
+
+def _ler_fornecedor(texto: str, fornecedores: Sequence[str]) -> str | None:
+    limpo = _limpar(texto)
+    if not limpo:
+        return None
+    catalogo = _catalogo(tuple(fornecedores))
+    por_chave, por_tamanho = catalogo.por_chave, catalogo.por_tamanho
 
     exatos: list[tuple[int, int, str]] = []
     base = f" {limpo} "
-    for chave in chaves:
-        if len(chave) < _MIN_EXATO:
-            continue
-        achado = re.search(rf"(?<![A-Z0-9]){re.escape(chave)}(?![A-Z0-9])", base)
+    for chave, padrao in catalogo.exatos:
+        achado = padrao.search(base)
         if achado:
             exatos.append((-len(chave), achado.start(), chave))
     if exatos:
         return por_chave[min(exatos)[2]]
 
     tokens = limpo.split()
-    por_tamanho: dict[int, list[str]] = {}
-    for chave in chaves:
-        if len(chave) >= _MIN_FUZZY:
-            por_tamanho.setdefault(len(chave.split()), []).append(chave)
     melhor_por_chave: dict[str, float] = {}
     for n_tokens, grupo in por_tamanho.items():
         for i in range(len(tokens) - n_tokens + 1):

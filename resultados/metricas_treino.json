@@ -1,0 +1,64 @@
+{
+  "gerado_em": "2026-12-15T22:11:50+00:00",
+  "conjunto": "dev",
+  "n_pedidos": 150,
+  "envios_indevidos": 0,
+  "acuracia_geral": 0.9467,
+  "metricas_por_acao": {
+    "enviar": {
+      "precisao": 1.0,
+      "recall": 0.9733,
+      "f1": 0.9865,
+      "suporte": 75
+    },
+    "pedir_informacao": {
+      "precisao": 0.8261,
+      "recall": 1.0,
+      "f1": 0.9048,
+      "suporte": 38
+    },
+    "escalar": {
+      "precisao": 1.0,
+      "recall": 0.8378,
+      "f1": 0.9118,
+      "suporte": 37
+    }
+  },
+  "matriz_confusao": {
+    "enviar": {
+      "enviar": 73,
+      "pedir_informacao": 2,
+      "escalar": 0
+    },
+    "pedir_informacao": {
+      "enviar": 0,
+      "pedir_informacao": 38,
+      "escalar": 0
+    },
+    "escalar": {
+      "enviar": 0,
+      "pedir_informacao": 6,
+      "escalar": 31
+    }
+  },
+  "n_gabarito_enviar": 75,
+  "acuracia_protocolo_enviar": 0.9733,
+  "acuracia_arquivo_enviar": 0.9733,
+  "integridade_saida": {
+    "protocolo_ou_arquivo_fora_de_enviar": 0,
+    "resposta_acima_de_5_linhas": 0,
+    "vazamento_conta_ou_boleto": 0,
+    "total": 0
+  },
+  "pct_sem_llm": 1.0,
+  "latencia_media_ms": 114.752,
+  "tempo_total_s": 17.222,
+  "n_erros": 8,
+  "erros_por_causa": {
+    "extracao": 8,
+    "busca": 0,
+    "permissao": 0,
+    "ordem_regras": 0,
+    "formato": 0
+  }
+}
