@@ -17,6 +17,7 @@ Registro cronológico e técnico, organizado por fase, dos prompts enviados, rev
 | **Fase 4 (4A + 4B)** | Contratos do domínio, 4 portas e as 6 regras puras (`politica.py`) | Concluída | 15/12 `16:54` – `17:52` | `170` testes (`25` contratos + `59` política), domínio 100% puro, `ruff`/`mypy` limpos |
 | **Fase 5 (5A + 5B + 5C)** | Mascaramento, templates, auditoria, `RepositorioDuckDB`, 7 nós e grafo completo | Concluída | 15/12 `18:07` – `18:44` | `341` testes, amostra real `10` de `dev` (`0` vazamentos, `10` linhas em `auditoria`) |
 | **Fase 6 (6A + Otimização)** | Motor de avaliação nos `150` de `dev`, baseline Rodada 0 e cache do catálogo | Concluída | 15/12 `19:07` – `19:24` | `0` envios indevidos, acurácia `94,67%` (`142/150`), `100%` sem LLM, `70,9 s → 17 s` |
+| **Fase 7 (7C — 1º Teste LLM)** | Fallback LLM (`gemini-3.5-flash-lite`, `extracao_v1`) + prova de cache em `150` de `dev` | Medida (7C) | 15/12 `20:40` | **`98,00%`** (`+3,33 p.p.`), `0` envios indevidos, `95,33%` sem LLM (`7` chamadas), `7/7` cache hits |
 
 ---
 
@@ -171,3 +172,27 @@ Registro cronológico e técnico, organizado por fase, dos prompts enviados, rev
   - **Integridade de saída:** `0` violações (≤ 5 linhas, conta mascarada, zero código de barras)
   - **Performance:** `70,9 s` → **`17 s`** após cache do catálogo em `extrair.py` (ganho de ~`4,1x`, dentro da meta `< 60 s`).
 - **Decisão preventiva de engenharia:** os `8` erros restantes (`resultados/erros_dev.csv`, todos de `extracao`) não foram "remendados" com heurísticas frágeis nem relaxamento do corte fuzzy (`88`), evitando risco de falso positivo em `8.000` pedidos; eles formam o conjunto exato de candidatos para a **Fase 7 (Fallback LLM com `provedor_falso.py` primeiro, `cache_extracao` e `agente/inedito.py`)**.
+
+---
+
+## Fase 7 — Fallback LLM e Primeiro Teste Real (Etapa 7C)
+
+**Objetivo técnico:** validar o primeiro teste real com LLM no fallback de extração (`extracao_v1`) nos `150` pedidos de `dev` com teto de orçamento (`LLM_MAX_CHAMADAS=15`) e comprovar o funcionamento do cache (`cache_llm.duckdb`).
+
+### Registro de Prompts e Respostas
+
+| Data | Hora Prompt | Hora Resposta | Fluxo | Pedido / Foco | Resultado e Decisão Técnica |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 15/12 | `20:40:09` | `20:40:09` | Registro de medição (Etapa 7C — **1º teste real com LLM**) | Consolidar medição `--com-llm` nos `150` de `dev` (`gemini-3.5-flash-lite`, `extracao_v1`) e prova de cache | **Acurácia subiu de `94,67%` para `98,00%` (`+3,33 p.p.`)** mantendo **`0` envios indevidos** e `0` violações de integridade, com apenas **`4,67%` (`7/150`)** acionando LLM. Cache validado na Rodada 2 (`0` chamadas novas, `7` `cache_hits`, tempo `38,6 s → 18,7 s`). |
+
+### Pontos Técnicos Consolidados (1º Teste Real com LLM)
+- **Baseline Fase 6 (`--sem-llm`) vs. Fase 7C (`--com-llm`, `gemini-3.5-flash-lite`):**
+  - Acurácia geral: `94,67%` → **`98,00%`** (`37/37` `escalar` corretos; `6` casos de `escalar` recuperados).
+  - Envios indevidos / integridade: **`0`** / **`0` violações**.
+  - Protocolo e arquivo em `enviar` (`n=75`): `97,33%` (`73/75`, estável).
+  - `% sem LLM`: `100%` → **`95,33%`** (`7` pedidos no fallback).
+  - Erros restantes: `8` → **`3`** (`2` `extracao` que não passam pelo fallback + `1` efeito colateral `pedir_informacao → escalar` pela Regra 5).
+  - Tempo total: `17,2 s` (sem LLM) → `38,6 s` (Rodada 1, cache frio) → **`18,7 s`** (Rodada 2, `7/7` cache hits).
+- **Decisões operacionais e projeção de consumo:**
+  - Google Gemini usado no lugar do Ollama (offline); `gemini-2.5-flash-lite` descartado por `404` (sem custo/gravação no cache) e substituído por `gemini-3.5-flash-lite` com chave apenas no `.env`.
+  - **Tokens médios/chamada:** `806` entrada / `40` saída (`5.642` / `281` no total). Projeção em `8.000` pedidos (`4,67%` fallback): **`~373` chamadas** (`~301 mil` tokens de entrada / `~15 mil` de saída).

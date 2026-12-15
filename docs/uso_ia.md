@@ -1,6 +1,6 @@
 # Registro do Uso de IA (`docs/uso_ia.md`)
 
-Documentação transparente das ferramentas de IA utilizadas no desenvolvimento do **Agente de Comprovantes (OLX)**, da metodologia de governança, dos principais prompts e das sugestões aceitas ou rejeitadas com justificativa técnica (atualizado até a conclusão da **Fase 6**).
+Documentação transparente das ferramentas de IA utilizadas no desenvolvimento do **Agente de Comprovantes (OLX)**, da metodologia de governança, dos principais prompts e das sugestões aceitas ou rejeitadas com justificativa técnica (atualizado até o **1º teste real com LLM — Fase 7C**).
 
 ---
 
@@ -47,6 +47,7 @@ O projeto adotou uma arquitetura de desenvolvimento com **separação de papéis
 | **Fase 4** | Validador Pydantic em `Decisao` bloqueando `protocolo`/`arquivo` fora de `enviar`, limite de 5 linhas e `confirmado_por` em `MemoriaCasos` | Transforma regras críticas de sigilo e proteção contra *memory poisoning* em invariantes garantidas por construção. |
 | **Fase 5** | Processador `structlog` mascarando textos/logs e poupando `id_pedido`, `protocolo` e `arquivo`; `RepositorioDuckDB` retornando vazio sem critério | Evita vazamento bancário em logs sem corromper identificadores de rastreio nem despejar a visão `pagamentos` inteira. |
 | **Fase 6** | **Cache do catálogo de fornecedores em `extrair.py`** | Reduziu o tempo de `uv run agente avaliar` (150 `dev`) de **`70,9 s` para `17 s`** (~`4,1x` mais rápido) mantendo métricas idênticas (`0` envios indevidos, `94,67%` de acurácia). |
+| **Fase 7C** | **Fallback LLM (`gemini-3.5-flash-lite` + `extracao_v1`) com `LLM_MAX_CHAMADAS=15` e `cache_llm.duckdb`** | Elevou a acurácia em `dev` de **`94,67%` para `98,00%` (`+3,33 p.p.`)** com **`0` envios indevidos**, acionando LLM em apenas `4,67%` (`7/150`) dos pedidos e comprovando `7/7` `cache_hits` na Rodada 2 (`38,6 s → 18,7 s`). |
 
 ### 4.2. Sugestões Rejeitadas (e por quê)
 
@@ -59,18 +60,23 @@ O projeto adotou uma arquitetura de desenvolvimento com **separação de papéis
 | **Fase 3B** | Usar `rapidfuzz` em `estudo_dev.py` ou carregar `split.json` inteiro no estudo | Evitou dependência desnecessária no diagnóstico e garantiu que a chave `holdout` nunca fosse sequer lida em memória. |
 | **Fase 5A** | Aplicar sanitização de texto livre em `arquivo` e `id_pedido` | Corromperia nomes de arquivo com datas embutidas (`comprovantes_20250315.xml`). |
 | **Fase 6** | **Relaxar o corte do fuzzy (`88`) ou criar regras por molde de frase para os `8` erros de extração** | **Decisão preventiva contra regressões:** baixar o corte fuzzy ou criar regex por molde de frase para `8` casos (`6` fornecedores fora do cadastro + `2` grafias erradas) aumenta risco de falso positivo nos `8.000` pedidos e dificulta manutenção futura. Mantido o corte `88` intacto, direcionando esses `8` casos para o **fallback LLM (Fase 7)** e **aliases aprendidos (Fase 10)**. |
+| **Fase 7C** | **`gemini-2.5-flash-lite` e alterar prompt antes de medir `extracao_v1` limpo** | `gemini-2.5-flash-lite` retornou `404` (indisponível para novos usuários, sem custo); manter `extracao_v1` intacto permitiu medir o ganho real limpo antes de qualquer ajuste fino. |
 
 ---
 
-## 5. Estado Atual Verificado (Baseline Determinístico — Fim da Fase 6)
+## 5. Evolução Verificada: Baseline Fase 6 vs. 1º Teste Real com LLM (Fase 7C)
 
-- **Suíte de testes:** `363` testes passando (`341` até Fase 5C + `22` em `test_avaliar.py`), `ruff check`, `ruff format --check` e `mypy src/` limpos.
-- **Rodada 0 (`150` de `dev`, `100%` sem LLM):**
-  - **Envios indevidos:** `0`
-  - **Acurácia geral:** `94,67%` (`142/150`)
-  - **Protocolo e arquivo corretos em `enviar` (`n=75`):** `97,33%` / `97,33%`
-  - **Integridade de saída:** `0` violações (≤ 5 linhas, conta mascarada, zero código de barras)
-  - **Tempo de avaliação:** `17 s` (após otimização do cache do catálogo)
-  - **Erros restantes:** `8`, todos na causa `extracao` (`resultados/erros_dev.csv`), servindo como base objetiva para a **Fase 7 (Fallback LLM)**.
+| Métrica (`150` de `dev`) | Fase 6 (`--sem-llm`) | Fase 7C (`--com-llm`, Rodada 1) | Fase 7C (Rodada 2 — Cache) |
+| :--- | :--- | :--- | :--- |
+| **Envios indevidos** | `0` | **`0`** | **`0`** |
+| **Acurácia geral** | `94,67%` (`142/150`) | **`98,00%`** (`147/150`) | **`98,00%`** (`147/150`) |
+| **Protocolo / arquivo em `enviar` (`n=75`)** | `97,33%` (`73/75`) | `97,33%` (`73/75`) | `97,33%` (`73/75`) |
+| **`%` resolvidos sem LLM** | `100%` | **`95,33%`** (`7` chamadas) | **`95,33%`** (`0` chamadas / `7` hits) |
+| **Erros restantes** | `8` (`extracao`) | **`3`** (`2` `extracao`, `1` `busca`) | **`3`** |
+| **Integridade de saída** | `0` violações | `0` violações | `0` violações |
+| **Tempo total** | `17,2 s` | `38,6 s` | **`18,7 s`** |
 
-> *Nota: as seções de prompts versionados de fallback (`adaptadores/llm/prompts/extracao_v1.md`), impacto de acurácia pós-LLM e validação final no holdout (Fases 7 e 8) serão adicionadas ao final das respectivas etapas.*
+- **Consumo real (`gemini-3.5-flash-lite`, prompt `extracao_v1`):** média de **`806` tokens de entrada** e **`40` de saída** por chamada (`5.642` / `281` no total). Projeção para `8.000` pedidos (`4,67%` fallback): **`~373` chamadas** (`~301 mil` tokens de entrada / `~15 mil` de saída).
+- **Ponto de atenção aberto:** apenas `1` pedido de `pedir_informacao` migrou para `escalar` (Regra 5); os `2` erros restantes de `enviar → pedir_informacao` não passam pelo fallback.
+
+> *Nota: a validação única no holdout (`50` pedidos) e os números finais de `resultados/predicoes.csv` (Fase 8) serão consolidados na próxima etapa.*
