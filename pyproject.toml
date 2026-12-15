@@ -10,6 +10,7 @@ dependencies = [
     "pyarrow>=26.0.1",
     "pydantic>=2.9",
     "pydantic-settings>=2.16.4",
+    "structlog>=26.1.0",
     "typer>=0.29.3",
 ]
 
