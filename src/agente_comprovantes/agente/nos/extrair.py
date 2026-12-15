@@ -15,8 +15,15 @@ from typing import NamedTuple
 
 from rapidfuzz import fuzz, process
 
+from agente_comprovantes.adaptadores.llm.validacao import (
+    tentar_extrair_com_retry,
+    validar_saida_llm,
+)
 from agente_comprovantes.agente.estado import EstadoPedido, registrar
+from agente_comprovantes.agente.inedito import tratar_caso_inedito
 from agente_comprovantes.dominio.modelos import CampoExtraido, CamposExtraidos
+from agente_comprovantes.dominio.politica import tem_chave_de_busca
+from agente_comprovantes.dominio.portas import ProvedorLLM
 from agente_comprovantes.tratamento.normalizacao import nome_normalizado, sem_acento
 
 NO = "extrair"
@@ -348,8 +355,52 @@ def _ler_fornecedor(texto: str, fornecedores: Sequence[str]) -> str | None:
 # --- nó ----------------------------------------------------------------------
 
 
-def extrair(estado: EstadoPedido, *, fornecedores_conhecidos: Sequence[str]) -> EstadoPedido:
-    """Preenche `campos`, `tolerancia_valor`, `data_inicio` e `data_fim`. `uso_llm` fica falso."""
+def resolver_expressao_data(expressao: str, referencia: date) -> Intervalo | None:
+    """Converte uma expressão de data (relativa ou absoluta) contra `referencia`.
+
+    Mesmo parser do nó; usado para converter a expressão textual devolvida pela LLM.
+    """
+    return _ler_data(sem_acento(expressao).lower(), referencia)[0]
+
+
+def resolver_expressao_valor(expressao: str) -> tuple[Decimal, Decimal] | None:
+    """Lê o primeiro valor de um texto, devolvendo `(valor, tolerância)`. Mesmo leitor do nó."""
+    lido = _ler_valor(sem_acento(expressao).lower())
+    return (lido.valor, lido.tolerancia) if lido else None
+
+
+def _fallback_llm(
+    estado: EstadoPedido, provedor: ProvedorLLM, fornecedores_conhecidos: Sequence[str]
+) -> EstadoPedido | None:
+    """Cascata: só roda sem nenhuma chave. Devolve o estado encerrado se for caso inédito."""
+    estado.uso_llm = True
+    pedido = estado.pedido
+    bruta = tentar_extrair_com_retry(lambda: provedor.extrair(pedido.texto, pedido.data_envio))
+    if bruta is None:
+        return None  # degradou: segue sem campos e cai em `verificar_info`
+    resultado, inicio, fim, tolerancia = validar_saida_llm(
+        bruta, pedido.texto, pedido.data_envio, fornecedores_conhecidos
+    )
+    estado.campos = resultado.campos
+    estado.tolerancia_valor = tolerancia
+    estado.data_inicio, estado.data_fim = inicio, fim
+    estado.tipo_pedido = resultado.tipo_pedido
+    if resultado.tipo_pedido != "normal":
+        return tratar_caso_inedito(estado, resultado.tipo_pedido)
+    return None
+
+
+def extrair(
+    estado: EstadoPedido,
+    *,
+    fornecedores_conhecidos: Sequence[str],
+    provedor_llm: ProvedorLLM | None = None,
+) -> EstadoPedido:
+    """Preenche `campos`, `tolerancia_valor`, `data_inicio` e `data_fim`.
+
+    Determinístico primeiro. A LLM só entra se há `provedor_llm` e o código não achou nenhuma
+    chave de busca; então `uso_llm` fica verdadeiro e a saída passa pela validação.
+    """
     texto = sem_acento(estado.pedido.texto).lower()
     referencia = estado.pedido.data_envio.date()
 
@@ -367,6 +418,12 @@ def extrair(estado: EstadoPedido, *, fornecedores_conhecidos: Sequence[str]) -> 
     estado.tolerancia_valor = valor.tolerancia if valor else Decimal(0)
     estado.data_inicio, estado.data_fim = intervalo if intervalo else (None, None)
 
+    if provedor_llm is not None and not tem_chave_de_busca(estado.campos):
+        encerrado = _fallback_llm(estado, provedor_llm, fornecedores_conhecidos)
+        if encerrado is not None:
+            return encerrado
+
     achados = [nome for nome, campo in estado.campos if campo is not None]
-    registrar(estado, NO, ", ".join(achados) if achados else "nenhum campo")
+    detalhe = ", ".join(achados) if achados else "nenhum campo"
+    registrar(estado, NO, f"{detalhe} (llm)" if estado.uso_llm else detalhe)
     return estado

@@ -11,6 +11,7 @@ from agente_comprovantes.dominio.modelos import (
     Pagamento,
     Pedido,
     Solicitante,
+    TipoPedido,
 )
 
 
@@ -36,6 +37,7 @@ class EstadoPedido(BaseModel):
     regra_bloqueio: str | None = None
     opcoes_ambiguas: list[Pagamento] = Field(default_factory=list)
     uso_llm: bool = False
+    tipo_pedido: TipoPedido = "normal"
     decisao: Decisao | None = None
     eventos: list[EventoNo] = Field(default_factory=list)
 

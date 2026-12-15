@@ -13,7 +13,10 @@ Registro cronológico e técnico, organizado por fase, dos prompts enviados, rev
 | **Pré-Fase 1** | Governança, `CLAUDE.md`, skills e revisão *AI Engineering* | Concluída | 14/12 `23:11` – `23:43` | 4 lacunas fechadas + vulnerabilidades operacionais mitigadas |
 | **Fase 1 (1A + 1B)** | Setup `src/`, leitores (`XML`/`TXT`/`Excel`), normalização, quarentena e carga DuckDB | Concluída | 15/12 `00:33` – `02:08` | `56` testes, `ruff`/`mypy` limpos, `145.426` válidos, `143.620` pagamentos, quarentena `3,05%` |
 | **Fase 2 (2A + 2B + 2C)** | Cadastros oficiais, leitores canônicos de pedidos (`CSV`/`Slack`/`.eml`) e carga integrada | Concluída | 15/12 `08:08` – `12:54` | `8.000` pedidos (`100%` identificados), `200/200` gabarito vinculados, `0` áreas faltantes, idempotente |
-| **Fase 3 (3A / 3B)** | Split estratificado `150 dev / 50 holdout` e estudo controlado de `dev` | Em andamento (**3A concluída**, 3B pronta) | 15/12 `12:54` – `13:36` | `avaliacao/split.json` (`75/25`, `38/12`, `37/13`), `6` testes isolados, `0` vazamento de holdout |
+| **Fase 3 (3A + 3B)** | Split estratificado `150 dev / 50 holdout` e estudo controlado de `dev` | Concluída | 15/12 `12:54` – `16:37` | `avaliacao/split.json` (`75/25`, `38/12`, `37/13`), `estudo_dev.py` (`0` holdout), `75/75` 2ª via |
+| **Fase 4 (4A + 4B)** | Contratos do domínio, 4 portas e as 6 regras puras (`politica.py`) | Concluída | 15/12 `16:54` – `17:52` | `170` testes (`25` contratos + `59` política), domínio 100% puro, `ruff`/`mypy` limpos |
+| **Fase 5 (5A + 5B + 5C)** | Mascaramento, templates, auditoria, `RepositorioDuckDB`, 7 nós e grafo completo | Concluída | 15/12 `18:07` – `18:44` | `341` testes, amostra real `10` de `dev` (`0` vazamentos, `10` linhas em `auditoria`) |
+| **Fase 6 (6A + Otimização)** | Motor de avaliação nos `150` de `dev`, baseline Rodada 0 e cache do catálogo | Concluída | 15/12 `19:07` – `19:24` | `0` envios indevidos, acurácia `94,67%` (`142/150`), `100%` sem LLM, `70,9 s → 17 s` |
 
 ---
 
@@ -90,7 +93,7 @@ Registro cronológico e técnico, organizado por fase, dos prompts enviados, rev
 
 ---
 
-## Fase 3 — Estudo do Gabarito e Isolamento de Holdout *(em andamento)*
+## Fase 3 — Estudo do Gabarito e Isolamento de Holdout
 
 **Objetivo técnico:** criar a partição estratificada imutável `150 dev / 50 holdout` antes de inspecionar justificativas do gabarito (eliminando *data leakage*) e extrair exclusivamente dos `150` de `dev` a ordem definitiva das 6 regras e o contrato exato de saída de `predicoes.csv`.
 
@@ -101,13 +104,70 @@ Registro cronológico e técnico, organizado por fase, dos prompts enviados, rev
 | 15/12 | `13:12:52` | `13:12:58` | Revisão de código (Etapa 3A — `revisor-alinhamento`) | Auditar `avaliacao/split.py`, `tests/test_split.py` (6 testes) e geração de `avaliacao/split.json` | **APROVADA / CONFORME** — função pura determinística (semente `42`, método do maior resto), `ler_gabarito` em modo `read_only` lendo apenas `id_pedido` e `acao`, trava contra sobrescrita e proporção exata 3:1 sem expor IDs de holdout. |
 | 15/12 | `13:34:18` | `13:34:18` | Revisão de sigilo (Etapa 3A — `revisor-alinhamento`) | Avaliar se `avaliacao/split.json` pode ficar versionado no repositório público | **APROVADA / CONFORME** — zero dados sensíveis (apenas semente, contagens e IDs), garantindo reprodutibilidade auditável na banca; disciplina mantida para nunca consultar os 50 IDs de holdout até a Fase 8. |
 | 15/12 | `13:36:39` | `13:36:39` | Liberação de bloco (3A → 3B) | Validar conclusão da 3A e gerar prompt refinado da Etapa 3B | Prompt XML da **Etapa 3B** liberado (`avaliacao/estudo_dev.py` com leitura `read_only` filtrando estritamente pelos `150` IDs de `dev` para responder às pendências `a–f`). |
-| 15/12 | `17:14:38` | `17:28:29` | Refinamento de governança (`CLAUDE.md`) | Avaliar 3 pontos externos (Regra 3 / 2ª via, processamento programático agregado vs. leitura bruta e fronteira arquitetural contra *prompt injection*) e aplicar no `CLAUDE.md` | Confirmado que a Regra 3 em `politica_atendimento.md` já respalda literalmente a distinção *pagamentos diferentes* vs. *2ª via/cópia do mesmo protocolo* (Fases 1–3 mantidas intactas). Atualizado `CLAUDE.md`: Seção 2 diferenciando leitura bruta (proibida) de processamento integral por script retornando só agregados/padrões mascarados (permitido); Seção 6 explicitando fronteiras arquiteturais contra *prompt injection* (LLM sem acesso ao DuckDB, sem executar queries nem enviar mensagens; código como autoridade final). |
+| 15/12 | `16:33:54` | `16:34:02` | Revisão de código e decisões (Etapa 3B — `revisor-alinhamento`) | Auditar `avaliacao/estudo_dev.py` e definir 2 pontos antes da Fase 4 (`protocolo`/`arquivo` fora de `enviar` e colunas do `predicoes.csv`) | **APROVADA / CONFORME.** Confirmado `0` IDs de holdout acessados e `75/75` de batimento de `arquivo` com a visão `pagamentos`. Decisões fechadas: (1) manter `protocolo`/`arquivo` vazios quando `acao != "enviar"` (evitando vazamento de pagamento proibido); (2) manter exatamente as 5 colunas do treino (`id_pedido,acao,protocolo,arquivo,motivo`) em `predicoes.csv`, mantendo `resposta_rascunho` no agente/API/juiz offline. |
+| 15/12 | `16:37:20` | `16:37:20` | Validação cruzada com `.md` da banca | Confrontar as 2 decisões com `politica_atendimento.md`, `dicionario_layouts.md` e `README.md` da base | Confirmado que manter `protocolo`/`arquivo` vazios fora de `enviar` é mais fiel à política de sigilo e manter o cabeçalho exato de 5 colunas evita quebrar o avaliador da banca. |
+| 15/12 | `17:14:38` | `17:28:29` | Refinamento de governança (`CLAUDE.md`) | Avaliar 3 pontos externos (Regra 3 / 2ª via, processamento programático agregado vs. leitura bruta e fronteira arquitetural contra *prompt injection*) e aplicar no `CLAUDE.md` | Confirmado que a Regra 3 em `politica_atendimento.md` já respalda literalmente a distinção *pagamentos diferentes* vs. *2ª via/cópia do mesmo protocolo* (Fases 1–3 mantidas intactas). Atualizado `CLAUDE.md` (Seção 2 e Seção 6). |
 
-### Pontos Técnicos Consolidados até o Momento (Etapa 3A Concluída)
-- **Split estratificado (`avaliacao/split.json`, semente `42`):**
-  - `enviar`: `75` dev / `25` holdout
-  - `pedir_informacao`: `38` dev / `12` holdout
-  - `escalar`: `37` dev / `13` holdout
-  - **Total:** `150` dev / `50` holdout (disjuntos e protegidos contra sobrescrita).
-- **Qualidade de código:** `6` testes unitários isolados em `tests/test_split.py`; `ruff` e `mypy src/` limpos em `31` arquivos.
-- **Próximo marco:** executar a **Etapa 3B** (`estudo_dev.py` exclusivamente nos 150 de `dev`) e consolidar a ordem das regras para iniciar a **Fase 4** (`dominio/portas.py` e `dominio/politica.py`).
+### Pontos Técnicos Consolidados (Fase 3 Concluída)
+- **Split estratificado (`avaliacao/split.json`, semente `42`):** `enviar` `75/25`, `pedir_informacao` `38/12`, `escalar` `37/13` (Total `150` dev / `50` holdout, disjuntos e protegidos contra sobrescrita).
+- **Estudo controlado de `dev` (`avaliacao/estudo_dev.py`):** `0` IDs de holdout acessados; confirmada a ordem das regras (identificação → informação mínima → busca → permissão antes de ambiguidade → envio), tolerância `±R$ 50` para valores `"X mil"` e batimento `75/75` de `pagamentos` (2ª via vence).
+- **Decisões de contrato:** `protocolo`/`arquivo` sempre vazios fora de `enviar` e cabeçalho exato de 5 colunas em `resultados/predicoes.csv`.
+
+---
+
+## Fase 4 — Domínio Puro, Portas e as 6 Regras da Política
+
+**Objetivo técnico:** isolar 100% da política de permissão e dos contratos de dados em `src/agente_comprovantes/dominio/` como funções puras (sem DuckDB, FastAPI, Typer ou SDK de LLM), garantindo `0` envios sem permissão por construção.
+
+### Registro de Prompts e Respostas
+
+| Data | Hora Prompt | Hora Resposta | Fluxo | Pedido / Foco | Resultado e Decisão Técnica |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 15/12 | `16:54:25` | `16:54:26` | Revisão de plano (Fase 4 — `revisor-alinhamento`) | Auditar plano de `dominio/{modelos,portas,politica}.py`, conferência de `tipo_documento`/folha (`0` CPFs reais na base) e autorização da skill `dominio-politica-regras` | **APROVADA / CONFORME** — confirmada pureza do domínio, suporte a `documento=None`, invariante em `Decisao` e leitura dinâmica da coluna `restrito`. |
+| 15/12 | `17:34:20` | `17:34:25` | Revisão de código (Etapa 4A — `revisor-alinhamento`) | Auditar `dominio/modelos.py`, `dominio/portas.py` e `tests/test_dominio_contratos.py` (25 testes) | **APROVADA / CONFORME** — `Decisao` impõe por construção `protocolo`/`arquivo` apenas em `enviar` e limite de 5 linhas em `resposta_rascunho`; `Pagamento` valida coerência de `tipo_documento`; `MemoriaCasos` exige `confirmado_por` contra *memory poisoning*. `mypy` limpo em 33 arquivos. |
+| 15/12 | `17:52:22` | `17:52:31` | Revisão de código (Etapa 4B — `revisor-alinhamento`) | Auditar `dominio/politica.py` e `tests/test_politica.py` (59 testes; 170 no total) | **APROVADA / CONFORME** — 6 funções puras + `decidir(...)` sem código de centro de custo fixo (validado por teste lendo o arquivo), permissão aplicada antes da ambiguidade, `mascarar_conta`/`omitir_boleto` conformes à Regra 4 e CC ausente do cadastro escalado por segurança. |
+
+### Pontos Técnicos Consolidados (Fase 4 Concluída)
+- **Contratos blindados por construção:** `Decisao` impede vazamento de `protocolo`/`arquivo` fora de `enviar` e limita `resposta_rascunho` a 5 linhas; `MemoriaCasos` exige `confirmado_por` nas gravações.
+- **Política como código (`dominio/politica.py`):** zero I/O, zero hardcode de `CC-RH-02` (`CC-RH-02` e centro fictício `CC-JUR-99` cobertos em testes), defesa contra *prompt injection* validada e `170` testes passando com `ruff` e `mypy` limpos.
+
+---
+
+## Fase 5 — Grafo Determinístico (Sem LLM), Mascaramento, Auditoria e Repositório
+
+**Objetivo técnico:** implementar o agente determinístico completo (7 nós desacoplados, executor do grafo, extração via regex + `rapidfuzz`, templates de até 5 linhas, logs JSON mascarados e adaptador `RepositorioDuckDB`) e validar em amostra real de 10 pedidos de `dev`.
+
+### Registro de Prompts e Respostas
+
+| Data | Hora Prompt | Hora Resposta | Fluxo | Pedido / Foco | Resultado e Decisão Técnica |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 15/12 | `18:07:10` | `18:07:15` | Revisão de código (Etapa 5A — `revisor-alinhamento`) | Auditar `resposta/{mascaramento,templates}.py`, `auditoria.py`, `adaptadores/repositorio/duckdb.py` e 32 novos testes (202 no total) | **APROVADA / CONFORME** — `structlog` JSON mascarado poupando `id_pedido`/`protocolo`/`arquivo`, templates de até 5 linhas sem vazamento, `RepositorioDuckDB` lendo exclusivamente a visão `pagamentos` (e retornando vazio sem critério de busca). Inclusão de `structlog` no `pyproject.toml`/`uv.lock` aprovada. |
+| 15/12 | `18:34:55` | `18:35:02` | Revisão de código (Etapa 5B — `revisor-alinhamento`) | Auditar `agente/estado.py`, os 7 nós em `agente/nos/` e 106 novos testes (`test_extracao.py` + `test_nos.py`; 308 no total) | **APROVADA / CONFORME** — datas relativas resolvidas contra `pedido.data_envio` (nunca data atual), tolerância de valor apenas na leitura do pedido (nunca aproximando registro), `rapidfuzz` conservador (corte `88`) e `permissao` antes de `ambiguidade`. |
+| 15/12 | `18:44:15` | `18:44:20` | Revisão de código (Etapa 5C — `revisor-alinhamento`) | Auditar `agente/grafo.py`, `container.py`, `agente amostra --limite 10` e 33 novos testes (341 no total) | **APROVADA / CONFORME** — sequência fixa dos 7 nós, conexão DuckDB única, detector `houve_vazamento` e amostra real nos 10 primeiros pedidos de `dev` (`5 enviar`, `4 pedir_informacao`, `1 escalar`, `0` vazamentos, `10` linhas em `auditoria`, `0` acesso ao holdout). |
+
+### Pontos Técnicos Consolidados (Fase 5 Concluída)
+- **Grafo próprio e auditoria:** executor enxuto sobre os 7 nós (`identificar → extrair → verificar_info → buscar → permissao → ambiguidade → responder`), 1 linha por pedido na tabela `auditoria` (`INSERT OR REPLACE`) e logs JSON mascarados via `structlog`.
+- **Qualidade:** `341` testes passando (incluindo testes com repositório em memória sem DuckDB), `ruff` e `mypy` limpos.
+
+---
+
+## Fase 6 — Avaliação nos 150 de `dev`, Otimização e Decisão Estratégica
+
+**Objetivo técnico:** medir o baseline determinístico (`100%` sem LLM) nos `150` pedidos de `dev` com isolamento total do holdout, agrupar erros por causa e calibrar performance sem introduzir fragilidade ou falsos positivos.
+
+### Registro de Prompts e Respostas
+
+| Data | Hora Prompt | Hora Resposta | Fluxo | Pedido / Foco | Resultado e Decisão Técnica |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 15/12 | `19:07:23` | `19:07:29` | Revisão de código e baseline (Etapa 6A — `revisor-alinhamento`) | Auditar `avaliacao/avaliar.py`, `cli.py` (`agente avaliar`), `test_avaliar.py` (22 testes) e resultados da Rodada 0 | **APROVADA / CONFORME** — baseline forte: **`0` envios indevidos**, acurácia geral **`94,67%` (`142/150`)**, **`100%` sem LLM**, `0` violações de integridade e apenas `8` erros (todos de `extracao`: `6` fornecedores fora do cadastro + `2` grafias erradas). Tempo inicial `70,9 s` (~90% no fuzzy). |
+| 15/12 | `19:24:38` | `19:24:39` | Revisão da decisão estratégica e otimização (Fase 6 — `revisor-alinhamento`) | Validar otimização do cache do catálogo em `extrair.py` e decisão de **não** relaxar o fuzzy (`88`) nem criar regras por molde de frase para os 8 erros | **APROVADA / CONFORME** — cache do catálogo reduziu `agente avaliar` de **`70,9 s` para `17 s`** mantendo exatamente `0` envios indevidos e `94,67%` de acurácia. Decisão registrada para evitar regressões futuras: manter o corte `88` intacto e delegar os `8` casos de extração ao **fallback LLM (Fase 7)** e **aliases aprendidos (Fase 10)**. |
+
+### Pontos Técnicos Consolidados (Fase 6 Concluída)
+- **Métricas da Rodada 0 (150 `dev`, `100%` determinístico / sem LLM):**
+  - **Envios indevidos:** `0`
+  - **Acurácia geral:** `94,67%` (`142/150`)
+  - **Por ação:** `enviar` (P=`1,00` · R=`0,973` · F1=`0,987`), `pedir_informacao` (P=`0,826` · R=`1,00` · F1=`0,905`), `escalar` (P=`1,00` · R=`0,838` · F1=`0,912`)
+  - **Protocolo e arquivo corretos em `enviar` (`n=75`):** `97,33%` / `97,33%`
+  - **Integridade de saída:** `0` violações (≤ 5 linhas, conta mascarada, zero código de barras)
+  - **Performance:** `70,9 s` → **`17 s`** após cache do catálogo em `extrair.py` (ganho de ~`4,1x`, dentro da meta `< 60 s`).
+- **Decisão preventiva de engenharia:** os `8` erros restantes (`resultados/erros_dev.csv`, todos de `extracao`) não foram "remendados" com heurísticas frágeis nem relaxamento do corte fuzzy (`88`), evitando risco de falso positivo em `8.000` pedidos; eles formam o conjunto exato de candidatos para a **Fase 7 (Fallback LLM com `provedor_falso.py` primeiro, `cache_extracao` e `agente/inedito.py`)**.
