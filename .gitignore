@@ -1,0 +1,23 @@
+# dados da base e artefatos gerados (nunca versionar)
+/dados/
+*.duckdb
+*.duckdb.wal
+resultados/erros_dev.csv
+
+# segredos e configuração local
+.env
+.agent/
+local.properties
+scripts_testes/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Android
+android/build/
+android/**/build/

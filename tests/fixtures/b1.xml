@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<exportacao>
+  <pagamento>
+    <protocolo>PAG-2026-000101</protocolo>
+    <dataPagamento>2026-01-07</dataPagamento>
+    <valor moeda="BRL">R$ 993,31</valor>
+    <tipo>Transf. TED</tipo>
+    <favorecido><nome>Alfa Serviços Ltda</nome><cnpj>99.000.001/0001-00</cnpj></favorecido>
+    <contaDestino banco="260" agencia="0001" conta="12345-6"/>
+    <centroCusto>CC-TST-01</centroCusto>
+    <descricao>Treinamento</descricao>
+    <autenticacao>0000000000000000</autenticacao>
+  </pagamento>
+  <pagamento>
+    <segundaVia emitidoEm="10/01/2026"/>
+    <protocolo>PAG-2026-000102</protocolo>
+    <dataPagamento>07-jan-2026</dataPagamento>
+    <valor moeda="BRL">5941.69</valor>
+    <tipo>BOLETO</tipo>
+    <favorecido><nome>Beta Materiais S.A.</nome></favorecido>
+    <codigoBarras>00000000000000000000000000000000000000000000000</codigoBarras>
+  </pagamento>
+  <Registro protocolo="PAG-2026-000103" data="14/01/26" vlr="R$ 2.626,74" forma="pix" via="2"
+    emitido="17/01/2026"><Fav cnpj="99.000.003/0001-00">Gama EPP</Fav><CC>CC-TST-02</CC><Conta
+    b="237" a="0002" c="65432-1"/><Obs>Locação</Obs></Registro>
+  <Registro protocolo="PAG-2026-000104" data="14/01/26" vlr="501,68" forma="boleto"><Fav
+    cnpj="99.000.004/0001-00">Delta EPP</Fav><CodBarras>1111</CodBarras></Registro>
+  <Registro data="14/01/26" vlr="1,00" forma="pix"/>
+</exportacao>

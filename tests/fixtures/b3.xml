@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<exportacao>
+  <pagamento>
+    <protocolo>PAG-2026-000301</protocolo>
+    <favorecido><nome>Alfa</nome></favorecido>
+  </pagamento>
+  <pagamento>
+    <protocolo>PAG-2026-000302</protocolo>
+    <favorecido><nome>Beta & Filhos</nome></favorecido>
+  </pagamento>
+  <Registro protocolo="PAG-2026-000303" data="14/01/26" vlr="1,00" forma="pix"/>
+  <Registro protocolo="PAG-2026-000304" data="14/01/26" vlr="2,00" forma="pix"><Fav>Gama</Fav>
+  </Registro>
+  <pagamento>
+    <protocolo>PAG-2026-000306</protocolo>
+    <descricao>tag trocada</obs>
+  </pagamento>
+  <pagamento>
+    <protocolo>PAG-2026-000305</protoc
