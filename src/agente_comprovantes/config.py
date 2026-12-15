@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,3 +13,15 @@ class Configuracao(BaseSettings):
     caminho_base: Path = Path("dados/entrada/base_candidato")
     # Banco gerado pela carga. `CAMINHO_DUCKDB` do .env aponta para o sandbox e não é usado aqui.
     caminho_duckdb_base: Path = Path("dados/processados/agente.duckdb")
+
+    # Fallback LLM (Fase 7). Padrão: Ollama local, custo zero. Qualquer endpoint compatível
+    # com a API de chat da OpenAI serve. A chave nunca aparece em `repr` nem em logs.
+    llm_base_url: str = "http://localhost:11434/v1"
+    llm_api_key: str = Field(default="", repr=False)
+    llm_modelo: str = "qwen2.5:7b"
+    llm_versao_prompt: str = "extracao_v1"
+    llm_max_tokens: int = 200
+    llm_max_chamadas: int = 25
+    llm_timeout_s: float = 20.0
+    # Cache das extrações em arquivo à parte: a base de avaliação é aberta só para leitura.
+    caminho_cache_llm: Path = Path("dados/processados/cache_llm.duckdb")

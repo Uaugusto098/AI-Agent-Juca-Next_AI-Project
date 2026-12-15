@@ -10,7 +10,7 @@ import csv
 import json
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +20,7 @@ import duckdb
 
 from agente_comprovantes.agente.estado import EstadoPedido
 from agente_comprovantes.agente.grafo import houve_vazamento
-from agente_comprovantes.container import montar_grafo_duckdb
+from agente_comprovantes.container import LLMMontado, montar_grafo_duckdb
 from agente_comprovantes.dominio.modelos import MAX_LINHAS_RESPOSTA, Pedido
 from agente_comprovantes.dominio.politica import (
     REGRA_1,
@@ -244,8 +244,23 @@ def causas_de_erro(pares: Sequence[Par]) -> dict[str, int]:
 # --- agregação e I/O ---------------------------------------------------------------------
 
 
-def calcular_metricas(casos: Sequence[CasoAvaliado], tempo_total_s: float) -> dict[str, Any]:
+CONTADORES_FALLBACK = (
+    "chamadas_provedor",
+    "cache_hits",
+    "bloqueios_orcamento",
+    "tokens_entrada",
+    "tokens_saida",
+)
+
+
+def calcular_metricas(
+    casos: Sequence[CasoAvaliado],
+    tempo_total_s: float,
+    fallback: Mapping[str, int] | None = None,
+) -> dict[str, Any]:
+    """`fallback` traz os contadores do provedor LLM; sem LLM todos ficam em 0."""
     pares = [c.par for c in casos]
+    contadores = {nome: int((fallback or {}).get(nome, 0)) for nome in CONTADORES_FALLBACK}
     causas = causas_de_erro(pares)
     return {
         "gerado_em": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -260,6 +275,7 @@ def calcular_metricas(casos: Sequence[CasoAvaliado], tempo_total_s: float) -> di
         "acuracia_arquivo_enviar": acuracia_arquivo_enviar(pares),
         "integridade_saida": integridade_saida(pares),
         "pct_sem_llm": pct_sem_llm(pares),
+        "fallback_llm": contadores,
         "latencia_media_ms": latencia_media_ms([c.latencia_ms for c in casos]),
         "tempo_total_s": round(tempo_total_s, 3),
         "n_erros": sum(causas.values()),
@@ -319,17 +335,24 @@ def avaliar_dev(
     caminho_split: Path,
     saida_metricas: Path,
     saida_erros: Path,
+    *,
+    llm: LLMMontado | None = None,
 ) -> dict[str, Any]:
-    """Roda os 150 de dev no grafo, grava métricas agregadas e a lista de erros."""
+    """Roda os 150 de dev no grafo, grava métricas agregadas e a lista de erros.
+
+    `llm` (opcional) liga o fallback; os contadores dele entram em `fallback_llm`.
+    """
     ids = carregar_dev(caminho_split)
-    grafo = montar_grafo_duckdb(conexao, com_auditoria=False)
+    grafo = montar_grafo_duckdb(conexao, com_auditoria=False, llm=llm)
     casos: list[CasoAvaliado] = []
     inicio = time.perf_counter()
     for pedido, gabarito in _ler_dev(conexao, ids):
         t0 = time.perf_counter()
         estado = grafo.executar(pedido)
         casos.append(CasoAvaliado(gabarito, estado, (time.perf_counter() - t0) * 1000))
-    metricas = calcular_metricas(casos, time.perf_counter() - inicio)
+    metricas = calcular_metricas(
+        casos, time.perf_counter() - inicio, llm.contadores() if llm is not None else None
+    )
 
     saida_metricas.parent.mkdir(parents=True, exist_ok=True)
     saida_metricas.write_text(

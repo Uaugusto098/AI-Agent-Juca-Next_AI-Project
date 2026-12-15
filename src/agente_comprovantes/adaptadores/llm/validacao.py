@@ -264,6 +264,12 @@ def validar_saida_llm(
 def _como_bruta(retorno: object) -> SaidaBrutaLLM:
     if isinstance(retorno, ResultadoBrutoLLM):
         return retorno.bruta
+    if isinstance(retorno, ResultadoExtracao):
+        # `ResultadoBrutoLLM` já foi tratado acima. Um resultado simples e vazio é o provedor
+        # dizendo "degradei": segue sem campos, sem repetir a chamada (custo).
+        if retorno.campos == CamposExtraidos() and retorno.tipo_pedido == "normal":
+            return SaidaBrutaLLM()
+        raise TypeError("resultado simples com campos não é saída bruta de LLM")
     if isinstance(retorno, SaidaBrutaLLM):
         return retorno
     if isinstance(retorno, str | bytes | bytearray):

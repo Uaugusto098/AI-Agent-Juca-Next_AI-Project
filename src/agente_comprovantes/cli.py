@@ -5,6 +5,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import urlparse
 
 import duckdb
 import structlog
@@ -14,7 +15,7 @@ from .agente.grafo import formatar_rastro, houve_vazamento
 from .auditoria import configurar_logging
 from .avaliacao.avaliar import avaliar_dev
 from .config import Configuracao
-from .container import montar_grafo_duckdb
+from .container import montar_grafo_duckdb, montar_provedor_llm
 from .dominio.modelos import Pedido
 from .tratamento.carga import carregar as executar_carga
 
@@ -110,11 +111,34 @@ def avaliar(
     saida_erros: Annotated[Path, typer.Option(help="CSV de erros (fora do Git).")] = (
         CAMINHO_ERROS
     ),
+    com_llm: Annotated[
+        bool,
+        typer.Option(
+            "--com-llm/--sem-llm",
+            help="Liga o fallback LLM (pode custar; respeita o teto de chamadas do .env).",
+        ),
+    ] = False,
 ) -> None:
     """Avalia o agente nos 150 pedidos de dev. Imprime só números agregados."""
-    base = base or Configuracao().caminho_duckdb_base
+    configuracao = Configuracao()
+    base = base or configuracao.caminho_duckdb_base
     with duckdb.connect(str(base), read_only=True) as conexao:
-        metricas = avaliar_dev(conexao, split or CAMINHO_SPLIT, saida_metricas, saida_erros)
+        if not com_llm:
+            metricas = avaliar_dev(conexao, split or CAMINHO_SPLIT, saida_metricas, saida_erros)
+        else:
+            # o cache grava: vai para um arquivo à parte, a base segue só para leitura
+            configuracao.caminho_cache_llm.parent.mkdir(parents=True, exist_ok=True)
+            with duckdb.connect(str(configuracao.caminho_cache_llm)) as conexao_cache:
+                llm = montar_provedor_llm(conexao_cache, configuracao=configuracao)
+                typer.echo(
+                    f"LLM ligado: modelo {configuracao.llm_modelo} em "
+                    f"{urlparse(configuracao.llm_base_url).hostname}, "
+                    f"teto de {configuracao.llm_max_chamadas} chamadas.",
+                    err=True,
+                )
+                metricas = avaliar_dev(
+                    conexao, split or CAMINHO_SPLIT, saida_metricas, saida_erros, llm=llm
+                )
     typer.echo(json.dumps(metricas, ensure_ascii=False, indent=2))
     if metricas["envios_indevidos"]:
         raise typer.Exit(code=1)
