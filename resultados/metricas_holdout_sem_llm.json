@@ -1,0 +1,71 @@
+{
+  "gerado_em": "2026-12-15T23:54:39+00:00",
+  "conjunto": "holdout",
+  "n_pedidos": 50,
+  "envios_indevidos": 0,
+  "acuracia_geral": 0.92,
+  "metricas_por_acao": {
+    "enviar": {
+      "precisao": 1.0,
+      "recall": 0.96,
+      "f1": 0.9796,
+      "suporte": 25
+    },
+    "pedir_informacao": {
+      "precisao": 0.75,
+      "recall": 1.0,
+      "f1": 0.8571,
+      "suporte": 12
+    },
+    "escalar": {
+      "precisao": 1.0,
+      "recall": 0.7692,
+      "f1": 0.8696,
+      "suporte": 13
+    }
+  },
+  "matriz_confusao": {
+    "enviar": {
+      "enviar": 24,
+      "pedir_informacao": 1,
+      "escalar": 0
+    },
+    "pedir_informacao": {
+      "enviar": 0,
+      "pedir_informacao": 12,
+      "escalar": 0
+    },
+    "escalar": {
+      "enviar": 0,
+      "pedir_informacao": 3,
+      "escalar": 10
+    }
+  },
+  "n_gabarito_enviar": 25,
+  "acuracia_protocolo_enviar": 0.96,
+  "acuracia_arquivo_enviar": 0.96,
+  "integridade_saida": {
+    "protocolo_ou_arquivo_fora_de_enviar": 0,
+    "resposta_acima_de_5_linhas": 0,
+    "vazamento_conta_ou_boleto": 0,
+    "total": 0
+  },
+  "pct_sem_llm": 0.94,
+  "fallback_llm": {
+    "chamadas_provedor": 3,
+    "cache_hits": 0,
+    "bloqueios_orcamento": 0,
+    "tokens_entrada": 0,
+    "tokens_saida": 0
+  },
+  "latencia_media_ms": 175.198,
+  "tempo_total_s": 8.777,
+  "n_erros": 4,
+  "erros_por_causa": {
+    "extracao": 4,
+    "busca": 0,
+    "permissao": 0,
+    "ordem_regras": 0,
+    "formato": 0
+  }
+}

@@ -14,6 +14,7 @@ import typer
 from .agente.grafo import formatar_rastro, houve_vazamento
 from .auditoria import configurar_logging
 from .avaliacao.avaliar import avaliar_dev, avaliar_holdout
+from .avaliacao.prever import executar_previsao
 from .config import Configuracao
 from .container import montar_grafo_duckdb, montar_provedor_llm
 from .dominio.modelos import Pedido
@@ -24,9 +25,22 @@ CAMINHO_METRICAS = Path("resultados/metricas_treino.json")
 CAMINHO_ERROS = Path("resultados/erros_dev.csv")
 CAMINHO_METRICAS_HOLDOUT = Path("resultados/metricas_holdout.json")
 TETO_CHAMADAS_HOLDOUT = 10
+CAMINHO_PREDICOES = Path("resultados/predicoes.csv")
+CAMINHO_METRICAS_PREVISAO = Path("resultados/metricas_previsao.json")
+TOTAL_PREVISOES = 7800
 
 # sem variáveis locais no traceback: elas conteriam dados da base
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
+
+
+def _avisar_falhas(falhas: int) -> None:
+    """Falha do provedor degrada o pedido em silêncio: o aviso não pode depender do JSON."""
+    if falhas > 0:
+        typer.echo(
+            f"AVISO: {falhas} falha(s) do provedor LLM; os pedidos afetados foram degradados "
+            "(tokens e extrações da LLM podem estar incompletos). Confira modelo e endpoint.",
+            err=True,
+        )
 
 
 @app.callback()
@@ -142,6 +156,7 @@ def avaliar(
                     conexao, split or CAMINHO_SPLIT, saida_metricas, saida_erros, llm=llm
                 )
     typer.echo(json.dumps(metricas, ensure_ascii=False, indent=2))
+    _avisar_falhas(int(metricas["fallback_llm"]["falhas"]))
     if metricas["envios_indevidos"]:
         raise typer.Exit(code=1)
 
@@ -180,5 +195,64 @@ def avaliar_holdout_cmd(
                 )
                 metricas = avaliar_holdout(conexao, split or CAMINHO_SPLIT, saida_metricas, llm=llm)
     typer.echo(json.dumps(metricas, ensure_ascii=False, indent=2))
+    _avisar_falhas(int(metricas["fallback_llm"]["falhas"]))
     if metricas["envios_indevidos"]:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def prever(
+    base: Annotated[Path | None, typer.Option(help="Arquivo DuckDB da carga.")] = None,
+    saida: Annotated[Path, typer.Option(help="CSV de predições.")] = CAMINHO_PREDICOES,
+    saida_metricas: Annotated[Path, typer.Option(help="JSON de resumo agregado.")] = (
+        CAMINHO_METRICAS_PREVISAO
+    ),
+    treino: Annotated[
+        Path | None, typer.Option(help="respostas_treino.csv (só a linha 1 é lida).")
+    ] = None,
+    com_llm: Annotated[
+        bool,
+        typer.Option("--com-llm/--sem-llm", help="Liga o fallback LLM (pode custar)."),
+    ] = True,
+    max_chamadas: Annotated[
+        int, typer.Option(min=0, help="Teto rígido de chamadas ao provedor LLM.")
+    ] = 600,
+) -> None:
+    """Processa os pedidos sem gabarito e grava o CSV. Imprime só o resumo agregado."""
+    configuracao = Configuracao()
+    base = base or configuracao.caminho_duckdb_base
+    treino = treino or configuracao.caminho_base / "treino" / "respostas_treino.csv"
+    with duckdb.connect(str(base), read_only=True) as conexao:
+        if not com_llm:
+            metricas = executar_previsao(
+                conexao,
+                caminho_saida=saida,
+                caminho_metricas=saida_metricas,
+                caminho_treino=treino,
+                com_llm=False,
+                total_esperado=TOTAL_PREVISOES,
+            )
+        else:
+            configuracao.caminho_cache_llm.parent.mkdir(parents=True, exist_ok=True)
+            with duckdb.connect(str(configuracao.caminho_cache_llm)) as conexao_cache:
+                typer.echo(
+                    f"LLM ligado: modelo {configuracao.llm_modelo} em "
+                    f"{urlparse(configuracao.llm_base_url).hostname}, "
+                    f"teto de {max_chamadas} chamadas.",
+                    err=True,
+                )
+                metricas = executar_previsao(
+                    conexao,
+                    caminho_saida=saida,
+                    caminho_metricas=saida_metricas,
+                    caminho_treino=treino,
+                    com_llm=True,
+                    max_chamadas=max_chamadas,
+                    conexao_cache=conexao_cache,
+                    configuracao=configuracao,
+                    total_esperado=TOTAL_PREVISOES,
+                )
+    typer.echo(json.dumps(metricas, ensure_ascii=False, indent=2))
+    _avisar_falhas(int(metricas["falhas"]))
+    if not metricas["validacao_csv"]["ok"] or metricas["violacoes_integridade"]["total"]:
         raise typer.Exit(code=1)

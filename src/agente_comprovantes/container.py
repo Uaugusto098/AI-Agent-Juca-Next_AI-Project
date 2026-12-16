@@ -23,10 +23,11 @@ class LLMMontado:
     api: ProvedorAPI
 
     def contadores(self) -> dict[str, int]:
-        """Chamadas ao provedor, acertos de cache, bloqueios de orçamento e tokens gastos."""
+        """Chamadas ao provedor, cache, falhas (degradações), bloqueios de orçamento e tokens."""
         return {
             "chamadas_provedor": self.provedor.chamadas_provedor,
             "cache_hits": self.provedor.cache_hits,
+            "falhas": self.api.falhas,
             "bloqueios_orcamento": self.provedor.bloqueios_orcamento,
             "tokens_entrada": self.api.tokens_entrada,
             "tokens_saida": self.api.tokens_saida,

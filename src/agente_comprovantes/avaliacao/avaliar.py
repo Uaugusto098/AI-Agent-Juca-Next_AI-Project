@@ -250,6 +250,7 @@ def causas_de_erro(pares: Sequence[Par]) -> dict[str, int]:
 CONTADORES_FALLBACK = (
     "chamadas_provedor",
     "cache_hits",
+    "falhas",
     "bloqueios_orcamento",
     "tokens_entrada",
     "tokens_saida",

@@ -1,0 +1,60 @@
+{
+  "gerado_em": "2026-12-16T02:27:17+00:00",
+  "total": 7800,
+  "distribuicao_acao": {
+    "enviar": {
+      "n": 3772,
+      "pct": 0.4836
+    },
+    "pedir_informacao": {
+      "n": 2041,
+      "pct": 0.2617
+    },
+    "escalar": {
+      "n": 1987,
+      "pct": 0.2547
+    }
+  },
+  "distribuicao_canal": {
+    "csv": 2927,
+    "email": 1946,
+    "slack": 2927
+  },
+  "pct_sem_llm": 0.966,
+  "com_llm": true,
+  "modelo": "gemini-3.5-flash-lite",
+  "max_chamadas": 600,
+  "chamadas_provedor": 265,
+  "cache_hits": 0,
+  "falhas": 1,
+  "bloqueios_orcamento": 0,
+  "tokens_entrada": 214185,
+  "tokens_saida": 10673,
+  "tempo_total_s": 1487.818,
+  "latencia_media_ms": 190.6,
+  "violacoes_integridade": {
+    "protocolo_ou_arquivo_fora_de_enviar": 0,
+    "resposta_acima_de_5_linhas": 0,
+    "vazamento_conta_ou_boleto": 0,
+    "total": 0
+  },
+  "validacao_csv": {
+    "ok": true,
+    "total_linhas": 7800,
+    "problemas": {
+      "cabecalho_diferente": 0,
+      "total_diferente_do_esperado": 0,
+      "linhas_com_colunas_erradas": 0,
+      "ids_duplicados": 0,
+      "ids_do_gabarito": 0,
+      "acao_invalida": 0,
+      "protocolo_ou_arquivo_fora_de_enviar": 0,
+      "enviar_sem_protocolo_ou_arquivo": 0
+    },
+    "distribuicao_acao": {
+      "enviar": 3772,
+      "escalar": 1987,
+      "pedir_informacao": 2041
+    }
+  }
+}

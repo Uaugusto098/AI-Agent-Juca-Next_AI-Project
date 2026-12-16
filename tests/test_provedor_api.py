@@ -31,7 +31,7 @@ from agente_comprovantes.agente.inedito import REGRA_INEDITO
 from agente_comprovantes.avaliacao.avaliar import CONTADORES_FALLBACK, calcular_metricas
 from agente_comprovantes.cli import app
 from agente_comprovantes.config import Configuracao
-from agente_comprovantes.container import montar_grafo_duckdb, montar_provedor_llm
+from agente_comprovantes.container import LLMMontado, montar_grafo_duckdb, montar_provedor_llm
 from agente_comprovantes.dominio.modelos import Pedido, ResultadoExtracao
 from agente_comprovantes.dominio.politica import REGRA_6
 from agente_comprovantes.dominio.portas import ProvedorLLM
@@ -353,6 +353,22 @@ def test_falha_do_provedor_nao_e_gravada_no_cache() -> None:
     con.close()
 
 
+def test_contadores_do_llm_montado_expoem_falhas() -> None:
+    transporte = TransporteFalso(urllib.error.URLError("sem rede"))
+    con = duckdb.connect(":memory:")
+    api = _api(transporte)
+    llm = LLMMontado(provedor=ProvedorComCache(api, CacheExtracaoDuckDB(con)), api=api)
+
+    assert llm.contadores()["falhas"] == 0
+    llm.provedor.extrair(TEXTO_ACME, ENVIO)  # degrada sem levantar
+
+    contadores = llm.contadores()
+    assert contadores["falhas"] == 1
+    assert (contadores["tokens_entrada"], contadores["tokens_saida"]) == (0, 0)
+    assert contadores["chamadas_provedor"] == 1
+    con.close()
+
+
 # --- grafo ponta a ponta -----------------------------------------------------------------------
 
 
@@ -438,6 +454,7 @@ def test_container_com_llm_usa_api_cache_e_conta(tmp_path: Path) -> None:
     assert llm.contadores() == {
         "chamadas_provedor": 1,
         "cache_hits": 1,
+        "falhas": 0,
         "bloqueios_orcamento": 0,
         "tokens_entrada": 80,
         "tokens_saida": 12,
@@ -513,6 +530,7 @@ def test_metricas_trazem_os_contadores_do_provedor() -> None:
     contadores = {
         "chamadas_provedor": 7,
         "cache_hits": 2,
+        "falhas": 3,
         "bloqueios_orcamento": 1,
         "tokens_entrada": 9000,
         "tokens_saida": 300,
