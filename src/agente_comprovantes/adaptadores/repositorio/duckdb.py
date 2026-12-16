@@ -33,6 +33,23 @@ _COLUNAS_PAGAMENTO = (
     "arquivo",
 )
 
+_COLUNAS_PAINEL = (
+    "protocolo",
+    "data",
+    "valor",
+    "fornecedor",
+    "centro_custo",
+    "area_dona",
+    "forma",
+    "conta_destino",
+    "arquivo",
+)
+_LIMITE_MAXIMO_PAINEL = 200
+
+
+def _escapar_like(texto: str) -> str:
+    return texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
 
 class RepositorioDuckDB:
     def __init__(self, conexao: duckdb.DuckDBPyConnection) -> None:
@@ -118,6 +135,46 @@ class RepositorioDuckDB:
         nomes |= {nome_normalizado(linha[0]) for linha in do_cadastro}
         nomes.discard("")
         return sorted(nomes)
+
+    def pesquisar_pagamentos_painel(
+        self, termo: str = "", *, limite: int = 50
+    ) -> list[dict[str, Any]]:
+        """Consulta do painel do financeiro: visão `pagamentos` + área dona do centro de custo.
+
+        Termo vazio lista os mais recentes. Com termo, casa (sem caixa e sem acento) em
+        protocolo, favorecido, centro de custo, área dona, data ou valor. O código de barras
+        nunca é lido; a conta sai completa e quem mascara é o gerenciador.
+        """
+        consulta = (
+            "SELECT p.protocolo, p.data, p.valor, p.favorecido, p.centro_custo, c.area_dona, "
+            "p.forma, p.conta_destino, p.arquivo "
+            "FROM pagamentos p LEFT JOIN centros_custo c ON c.codigo = p.centro_custo"
+        )
+        parametros: list[Any] = []
+        normalizado = nome_normalizado(termo)
+        if normalizado:
+            texto = f"%{_escapar_like(normalizado)}%"
+            numero = f"%{_escapar_like(normalizado.replace(',', '.'))}%"
+            colunas_texto = (
+                "p.protocolo",
+                "p.favorecido_normalizado",
+                "p.centro_custo",
+                "c.area_dona",
+            )
+            filtros = [
+                f"strip_accents(upper(coalesce({coluna}, ''))) LIKE ? ESCAPE '\\'"
+                for coluna in colunas_texto
+            ]
+            filtros += [
+                "CAST(p.data AS VARCHAR) LIKE ? ESCAPE '\\'",
+                "CAST(p.valor AS VARCHAR) LIKE ? ESCAPE '\\'",
+            ]
+            parametros += [texto] * len(colunas_texto) + [numero, numero]
+            consulta += f" WHERE {' OR '.join(filtros)}"
+        consulta += " ORDER BY p.data DESC, p.protocolo ASC LIMIT ?"
+        parametros.append(max(1, min(limite, _LIMITE_MAXIMO_PAINEL)))
+        linhas = self._conexao.execute(consulta, parametros).fetchall()
+        return [dict(zip(_COLUNAS_PAINEL, linha, strict=True)) for linha in linhas]
 
     @staticmethod
     def _pagamento(linha: tuple[Any, ...]) -> Pagamento:

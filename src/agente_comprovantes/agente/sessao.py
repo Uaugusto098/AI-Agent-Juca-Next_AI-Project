@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal, Protocol, runtime_checkable
 
 import duckdb
 from pydantic import BaseModel, Field
@@ -28,6 +28,7 @@ from agente_comprovantes.dominio.politica import (
     REGRA_2,
     REGRA_ENVIO,
     REGRA_SOLICITANTE,
+    mascarar_conta,
     pagamentos_distintos,
     tem_permissao,
 )
@@ -139,6 +140,30 @@ class ItemEscalado(BaseModel):
     resumo_copiloto: str = ""
     rascunho_copiloto: str = ""
     acao_sugerida: Literal["encerrar_sem_envio", "localizar_e_enviar"] = "encerrar_sem_envio"
+
+
+class PagamentoPainel(BaseModel):
+    """Linha da consulta do financeiro: conta sempre mascarada e nunca código de barras."""
+
+    protocolo: str
+    data: date
+    valor: Decimal
+    fornecedor: str
+    centro_custo: str
+    area_dona: str | None
+    restrito: bool
+    forma: str | None
+    conta_mascarada: str | None
+    arquivo: str
+
+
+@runtime_checkable
+class RepositorioPesquisavel(Protocol):
+    """Capacidade opcional do adaptador DuckDB; repositórios em memória não a têm."""
+
+    def pesquisar_pagamentos_painel(
+        self, termo: str = "", *, limite: int = 50
+    ) -> list[dict[str, Any]]: ...
 
 
 def _opcoes_ordenadas(estado: EstadoPedido) -> list[Pagamento]:
@@ -412,7 +437,7 @@ class GerenciadorSessoes:
         estado = EstadoPedido.model_validate_json(str(linha[15]))
         pode_enviar = bool(linha[7])
         # Copiloto é função pura do estado salvo: calculado na leitura, sem coluna nem migração.
-        analise = analisar_escalonamento(estado, pode_enviar=pode_enviar)
+        analise = analisar_escalonamento(estado, pode_enviar=pode_enviar, centros=self._centros)
         return ItemEscalado(
             resumo_copiloto=analise.resumo,
             rascunho_copiloto=analise.rascunho_resposta,
@@ -458,6 +483,32 @@ class GerenciadorSessoes:
                 [id_escalonamento],
             ).fetchone()
         return self._item(linha) if linha else None
+
+    def pesquisar_pagamentos(self, termo: str = "", *, limite: int = 50) -> list[PagamentoPainel]:
+        """Consulta do painel do financeiro. O SQL vive no repositório; aqui só se mascara."""
+        if not isinstance(self._repo, RepositorioPesquisavel):
+            return []
+        with self._lock:
+            linhas = self._repo.pesquisar_pagamentos_painel(termo, limite=limite)
+        resultado: list[PagamentoPainel] = []
+        for linha in linhas:
+            centro = self._centros.get(linha["centro_custo"])
+            conta = linha.get("conta_destino")
+            resultado.append(
+                PagamentoPainel(
+                    protocolo=linha["protocolo"],
+                    data=linha["data"],
+                    valor=linha["valor"],
+                    fornecedor=linha["fornecedor"],
+                    centro_custo=linha["centro_custo"],
+                    area_dona=linha.get("area_dona"),
+                    restrito=centro.e_restrito if centro else False,
+                    forma=linha.get("forma"),
+                    conta_mascarada=mascarar_conta(conta) if conta else None,
+                    arquivo=linha["arquivo"],
+                )
+            )
+        return resultado
 
     def listar_aliases(self) -> list[AliasAprendido]:
         """Aliases confirmados pelo financeiro. A leitura vive no adaptador de memória."""

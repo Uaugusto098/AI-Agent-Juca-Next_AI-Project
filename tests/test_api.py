@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 
 from agente_comprovantes.adaptadores.canal.websocket import BarramentoWebSocket, CanalWebSocket
 from agente_comprovantes.adaptadores.llm.provedor_falso import ProvedorFalso
+from agente_comprovantes.adaptadores.repositorio.duckdb import RepositorioDuckDB
 from agente_comprovantes.agente.grafo import SEQUENCIA, GrafoAgente
 from agente_comprovantes.agente.sessao import GerenciadorSessoes
 from agente_comprovantes.api.app import criar_app
@@ -21,6 +22,7 @@ from agente_comprovantes.aprendizado.aliases import MemoriaCasosDuckDB
 from agente_comprovantes.cli import app as cli_app
 from agente_comprovantes.container import montar_grafo_duckdb
 from agente_comprovantes.dominio.modelos import CentroCusto, Pagamento, Solicitante
+from agente_comprovantes.tratamento.carga import _VISAO_PAGAMENTOS
 from agente_comprovantes.tratamento.normalizacao import nome_normalizado
 
 AGORA = datetime(2023, 8, 16, 9, 0)
@@ -303,7 +305,9 @@ def test_escalado_sem_permissao_nao_envia_nem_aprende(aprendizado: Aprendizado) 
     for texto in (item["resumo_copiloto"], item["rascunho_copiloto"]):
         assert "PAG-" not in texto and "Folha Co" not in texto and "9000" not in texto
         assert CONTA not in texto and not re.search(r"\d{5,}", texto)
-    assert "não é permitido" in item["resumo_copiloto"]
+    assert "folha de pagamento" in item["resumo_copiloto"]
+    assert "acesso exclusivo" in item["resumo_copiloto"]
+    assert not re.search(r"regra_\d", item["resumo_copiloto"] + item["rascunho_copiloto"])
 
     url = f"/financeiro/escalados/{item['id_escalonamento']}/resolver"
     negado = c.post(
@@ -362,3 +366,144 @@ def test_container_isola_memoria_por_padrao(monkeypatch: pytest.MonkeyPatch) -> 
         montar_grafo_duckdb(con, com_auditoria=False, com_memoria=True).memoria,
         MemoriaCasosDuckDB,
     )
+
+
+# --- consulta de pagamentos do painel do financeiro --------------------------
+
+CODIGO_BARRAS = "34191790010104351004791020150008291070026000"
+CAMPOS_PAINEL = {
+    "protocolo", "data", "valor", "fornecedor", "centro_custo", "area_dona",
+    "restrito", "forma", "conta_mascarada", "arquivo",
+}  # fmt: skip
+
+
+def _linha_painel(
+    protocolo: str,
+    dia: date,
+    valor: str,
+    favorecido: str,
+    centro: str,
+    conta: str | None = CONTA,
+    barras: str | None = None,
+) -> list[object]:
+    return [
+        protocolo, dia, Decimal(valor), favorecido, nome_normalizado(favorecido), None, None,
+        centro, "arquivo", "PIX" if conta else "Boleto", conta, barras, 2,
+        datetime(2023, 8, 1), f"{protocolo}.xml", 1, None,
+    ]  # fmt: skip
+
+
+@pytest.fixture
+def painel() -> Iterator[TestClient]:
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "CREATE TABLE comprovantes (protocolo VARCHAR, data DATE, valor DECIMAL(14,2), "
+        "favorecido VARCHAR, favorecido_normalizado VARCHAR, documento VARCHAR, "
+        "tipo_documento VARCHAR, centro_custo VARCHAR, cc_origem VARCHAR, forma VARCHAR, "
+        "conta_destino VARCHAR, codigo_barras VARCHAR, via INTEGER, emitido TIMESTAMP, "
+        "arquivo VARCHAR, linha_origem INTEGER, aba VARCHAR)"
+    )
+    con.executemany(
+        "INSERT INTO comprovantes VALUES (" + ", ".join(["?"] * 17) + ")",
+        [
+            _linha_painel("PAG-2025-000001", date(2023, 8, 15), "100.00", "Acme Ltda", "CC-TI-01"),
+            _linha_painel("PAG-2025-000004", date(2023, 8, 1), "9000.50", "Folha Co", "CC-RH-02"),
+            _linha_painel(
+                "PAG-2025-000009", date(2023, 8, 15), "75.30", "Café Boleto", "CC-MKT-01",
+                conta=None, barras=CODIGO_BARRAS,
+            ),
+            _linha_painel("PAG-2025-000010", date(2023, 7, 1), "10.00", "Tarifa", "CC-FIN-01"),
+        ],
+    )  # fmt: skip
+    con.execute(_VISAO_PAGAMENTOS)
+    con.execute(
+        "CREATE TABLE centros_custo "
+        "(codigo VARCHAR, descricao VARCHAR, area_dona VARCHAR, restrito VARCHAR)"
+    )
+    con.executemany(
+        "INSERT INTO centros_custo VALUES (?, ?, ?, ?)",
+        [
+            (c.codigo, c.descricao, c.area_dona, c.restrito)
+            for c in [
+                *CENTROS,
+                CentroCusto(codigo="CC-FIN-01", descricao="Caixa", area_dona="Finanças"),
+            ]
+        ],
+    )
+    repo = RepositorioDuckDB(con)
+    centros = {c.codigo: c for c in repo.listar_centros()}
+    barramento = BarramentoWebSocket()
+    grafo = GrafoAgente(repo, centros=centros, fornecedores_conhecidos=[])
+    gerenciador = GerenciadorSessoes(con, grafo, repo, centros, agora=lambda: AGORA)
+    api = criar_app(gerenciador=gerenciador, barramento=barramento, solicitantes=SOLICITANTES)
+    with TestClient(api) as c:
+        yield c
+    con.close()
+
+
+def _protocolos(r: Any) -> list[str]:
+    assert r.status_code == 200, r.text
+    return [p["protocolo"] for p in r.json()]
+
+
+def test_painel_sem_filtro_ordena_por_data_desc_e_protocolo(painel: TestClient) -> None:
+    r = painel.get("/financeiro/pagamentos")
+    assert _protocolos(r) == [
+        "PAG-2025-000001",
+        "PAG-2025-000009",
+        "PAG-2025-000004",
+        "PAG-2025-000010",
+    ]
+    assert all(set(p) == CAMPOS_PAINEL for p in r.json())
+
+
+def test_painel_busca_por_fornecedor_protocolo_area_e_valor(painel: TestClient) -> None:
+    def buscar(q: str) -> list[str]:
+        return _protocolos(painel.get("/financeiro/pagamentos", params={"q": q}))
+
+    assert buscar("acme") == ["PAG-2025-000001"]  # sem caixa
+    assert buscar("CAFE") == ["PAG-2025-000009"]  # sem acento
+    assert buscar("pag-2025-000004") == ["PAG-2025-000004"]
+    assert buscar("rh") == ["PAG-2025-000004"]  # área dona
+    assert buscar("CC-MKT") == ["PAG-2025-000009"]
+    assert buscar("2023-08-01") == ["PAG-2025-000004"]
+    assert buscar("9000,50") == ["PAG-2025-000004"]  # vírgula decimal
+    assert buscar("%") == [] and buscar("inexistente") == []  # curinga não vira "tudo"
+
+
+def test_painel_marca_restrito_e_area_dona(painel: TestClient) -> None:
+    por_protocolo = {p["protocolo"]: p for p in painel.get("/financeiro/pagamentos").json()}
+    folha = por_protocolo["PAG-2025-000004"]
+    assert folha["restrito"] is True and folha["area_dona"] == "RH"
+    assert por_protocolo["PAG-2025-000001"]["restrito"] is False
+    assert por_protocolo["PAG-2025-000001"]["area_dona"] == "TI"
+
+
+def test_painel_acha_area_com_acento_sem_digitar_acento(painel: TestClient) -> None:
+    achados = _protocolos(painel.get("/financeiro/pagamentos", params={"q": "finanças"}))
+    assert achados == ["PAG-2025-000010"]
+    assert _protocolos(painel.get("/financeiro/pagamentos", params={"q": "FINANCAS"})) == achados
+
+
+def test_painel_mascara_conta_e_omite_codigo_de_barras(painel: TestClient) -> None:
+    r = painel.get("/financeiro/pagamentos")
+    por_protocolo = {p["protocolo"]: p for p in r.json()}
+    assert por_protocolo["PAG-2025-000001"]["conta_mascarada"] == "****-9012"
+    assert por_protocolo["PAG-2025-000009"]["conta_mascarada"] is None  # boleto: sem conta
+    corpo = r.text
+    assert CONTA not in corpo and CODIGO_BARRAS not in corpo
+    assert "codigo_barras" not in corpo and "conta_destino" not in corpo
+    # só protocolo (6 dígitos) e arquivo podem ter 5+ dígitos seguidos; conta e boleto não
+    sem_ids = re.sub(r"PAG-\d{4}-\d{6}", "", corpo)
+    assert not re.search(r"\d{5,}", sem_ids)
+
+
+def test_painel_limite(painel: TestClient) -> None:
+    assert len(_protocolos(painel.get("/financeiro/pagamentos", params={"limite": 2}))) == 2
+    assert painel.get("/financeiro/pagamentos", params={"limite": 0}).status_code == 422
+    assert painel.get("/financeiro/pagamentos", params={"limite": 201}).status_code == 422
+
+
+def test_painel_com_repositorio_em_memoria_devolve_vazio(cliente: TestClient) -> None:
+    r = cliente.get("/financeiro/pagamentos", params={"q": "acme"})
+    assert r.status_code == 200 and r.json() == []

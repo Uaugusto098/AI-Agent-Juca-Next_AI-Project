@@ -16,7 +16,9 @@ from agente_comprovantes.aprendizado.aliases import MemoriaCasosDuckDB
 from agente_comprovantes.dominio.modelos import (
     CampoExtraido,
     CamposExtraidos,
+    CentroCusto,
     Decisao,
+    Pagamento,
     Pedido,
     Solicitante,
 )
@@ -158,40 +160,121 @@ def _linhas(texto: str) -> list[str]:
     return [x for x in texto.splitlines() if x.strip()]
 
 
+CENTROS = {
+    "CC-RH-02": CentroCusto(
+        codigo="CC-RH-02", descricao="Folha", area_dona="RH", restrito="sim (RH e Finanças)"
+    ),
+    "CC-TI-01": CentroCusto(codigo="CC-TI-01", descricao="Infra", area_dona="TI"),
+}
+CODIGOS_CRUS = re.compile(r"regra_\d|solicitante_desconhecido|caso_inedito|aliases_aprendidos")
+
+
+def _pagamento(centro: str) -> Pagamento:
+    return Pagamento(
+        protocolo="PAG-2025-000999",
+        data=date(2025, 3, 10),
+        valor=Decimal("9876.54"),
+        fornecedor="Folha Co",
+        favorecido_normalizado="FOLHA CO",
+        centro_custo=centro,
+        cc_origem="arquivo",
+        forma="PIX",
+        conta_destino="123456789012",
+        arquivo="secreto.xml",
+    )
+
+
+def _estado_com_pagamento(regra: str, centro: str) -> EstadoPedido:
+    estado = _estado(regra, campos=True)
+    estado.candidatos = [_pagamento(centro)]
+    return estado
+
+
+def _sem_vazamento(texto: str) -> None:
+    for proibido in (
+        "PAG-",
+        "9.876",
+        "9876",
+        "R$",
+        "Folha Co",
+        "FOLHA CO",
+        "secreto",
+        "AGENCIA AZUL",
+    ):
+        assert proibido not in texto
+    assert not re.search(r"\d{5,}", texto)
+
+
 def test_copiloto_bloqueado_por_folha() -> None:
-    analise = analisar_escalonamento(_estado(REGRA_1, campos=True), pode_enviar=False)
-    assert analise.acao_sugerida == "encerrar_sem_envio"
-    assert len(_linhas(analise.rascunho_resposta)) <= 5
-    assert "não é permitido" in analise.resumo
-    for texto in (analise.resumo, analise.rascunho_resposta, analise.motivo_estruturado):
-        assert "PAG-" not in texto
-        assert "1234" not in texto and "R$" not in texto
-        assert not re.search(r"\d{5,}", texto)
-        assert "AGENCIA AZUL" not in texto
-    assert not re.search(r"(?i)folha|protocolo|conta", analise.rascunho_resposta)
-
-
-@pytest.mark.parametrize("regra", [REGRA_2, REGRA_SOLICITANTE])
-def test_copiloto_outras_regras_bloqueadas(regra: str) -> None:
     analise = analisar_escalonamento(
-        _estado(regra, solicitante=regra != REGRA_SOLICITANTE), pode_enviar=False
+        _estado_com_pagamento(REGRA_1, "CC-RH-02"), pode_enviar=False, centros=CENTROS
     )
     assert analise.acao_sugerida == "encerrar_sem_envio"
-    if regra == REGRA_SOLICITANTE:
-        assert "desconhecido" in analise.resumo
+    assert len(_linhas(analise.rascunho_resposta)) <= 5
+    assert "área Marketing" in analise.resumo
+    assert "folha de pagamento" in analise.resumo and "RH e Finanças" in analise.resumo
+    for texto in (analise.resumo, analise.rascunho_resposta, analise.motivo_estruturado):
+        _sem_vazamento(texto)
+    for texto in (analise.resumo, analise.rascunho_resposta):
+        assert not CODIGOS_CRUS.search(texto)
+    assert not re.search(r"(?i)folha|protocolo|conta|restrit", analise.rascunho_resposta)
+
+
+def test_copiloto_outra_area_cita_dona_so_no_resumo() -> None:
+    analise = analisar_escalonamento(
+        _estado_com_pagamento(REGRA_2, "CC-TI-01"), pode_enviar=False, centros=CENTROS
+    )
+    assert "pertence a outra área (TI)" in analise.resumo
+    assert "não pode ser enviado para Marketing" in analise.resumo
+    assert "TI" not in analise.rascunho_resposta.replace("TIME", "")
+    for texto in (analise.resumo, analise.rascunho_resposta):
+        _sem_vazamento(texto)
+        assert not CODIGOS_CRUS.search(texto)
+
+
+def test_copiloto_rascunho_bloqueado_identico_para_folha_e_outra_area() -> None:
+    """Se o texto variasse, o solicitante descobriria se o pagamento é de folha ou de outra área."""
+    folha = analisar_escalonamento(
+        _estado_com_pagamento(REGRA_1, "CC-RH-02"), pode_enviar=False, centros=CENTROS
+    )
+    outra = analisar_escalonamento(
+        _estado_com_pagamento(REGRA_2, "CC-TI-01"), pode_enviar=False, centros=CENTROS
+    )
+    assert folha.rascunho_resposta == outra.rascunho_resposta
+
+
+@pytest.mark.parametrize("regra", [REGRA_1, REGRA_2])
+def test_copiloto_bloqueado_sem_centros_continua_natural(regra: str) -> None:
+    analise = analisar_escalonamento(_estado(regra, campos=True), pode_enviar=False)
+    assert analise.acao_sugerida == "encerrar_sem_envio"
+    assert "Marketing" in analise.resumo and "{" not in analise.resumo
+    assert not CODIGOS_CRUS.search(analise.resumo + analise.rascunho_resposta)
+    _sem_vazamento(analise.resumo + analise.rascunho_resposta)
+
+
+def test_copiloto_solicitante_desconhecido() -> None:
+    analise = analisar_escalonamento(
+        _estado(REGRA_SOLICITANTE, solicitante=False), pode_enviar=False, centros=CENTROS
+    )
+    assert analise.acao_sugerida == "encerrar_sem_envio"
+    assert "não foi identificado no cadastro oficial" in analise.resumo
+    assert len(_linhas(analise.rascunho_resposta)) <= 5
+    assert not CODIGOS_CRUS.search(analise.resumo + analise.rascunho_resposta)
 
 
 def test_copiloto_nao_encontrado() -> None:
-    analise = analisar_escalonamento(_estado(REGRA_5, campos=True), pode_enviar=True)
+    analise = analisar_escalonamento(
+        _estado(REGRA_5, campos=True), pode_enviar=True, centros=CENTROS
+    )
     assert analise.acao_sugerida == "localizar_e_enviar"
-    assert "AGENCIA AZUL" in analise.resumo
-    assert "PAG-2025-000123" in analise.resumo
-    assert "2025-03-10" in analise.resumo
-    assert "Marketing" in analise.resumo
-    assert REGRA_5 in analise.resumo
-    assert "aliases_aprendidos" in analise.resumo
-    assert "revalidada" in analise.resumo
-    assert len(_linhas(analise.rascunho_resposta)) <= 5
+    assert "área Marketing" in analise.resumo
+    assert "Nenhum comprovante foi localizado" in analise.resumo
+    for esperado in ("AGENCIA AZUL", "PAG-2025-000123", "10/03/2025", "R$ 1.234,56"):
+        assert esperado in analise.resumo
+    assert "revalidada" in analise.resumo and "apelido" in analise.resumo
+    assert not CODIGOS_CRUS.search(analise.resumo + analise.rascunho_resposta)
+    assert 0 < len(_linhas(analise.rascunho_resposta)) <= 5
+    assert "Ainda não localizamos" in analise.rascunho_resposta
     sem_protocolo = re.sub(r"PAG-\d{4}-\d{6}", "", analise.resumo + analise.motivo_estruturado)
     assert not re.search(r"\d{5,}", sem_protocolo)
 
@@ -200,6 +283,14 @@ def test_copiloto_inedito_sem_campos() -> None:
     analise = analisar_escalonamento(_estado(REGRA_INEDITO), pode_enviar=True)
     assert analise.acao_sugerida == "localizar_e_enviar"
     assert "não informado" in analise.resumo
+    assert "fugiu do roteiro automático" in analise.resumo
+    assert not CODIGOS_CRUS.search(analise.resumo + analise.rascunho_resposta)
+    assert 0 < len(_linhas(analise.rascunho_resposta)) <= 5
+
+
+def test_copiloto_regra_desconhecida_nao_imprime_codigo() -> None:
+    analise = analisar_escalonamento(_estado("regra_9_inventada"), pode_enviar=True)
+    assert "regra_9" not in analise.resumo and "não mapeado" in analise.resumo
 
 
 # --- integração com o nó `extrair` -------------------------------------------

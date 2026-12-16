@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 
 from agente_comprovantes.adaptadores.canal.websocket import CanalWebSocket
 from agente_comprovantes.agente.copiloto_llm import (
@@ -16,6 +16,7 @@ from agente_comprovantes.api.esquemas import (
     AliasResponse,
     CandidatoAliasResponse,
     EscaladoResponse,
+    PagamentoPainelResponse,
     RascunhoResponse,
     ResolverEscaladoRequest,
     SugerirAliasRequest,
@@ -128,6 +129,18 @@ def sugerir_alias(
         termo=termo,
         candidatos=[CandidatoAliasResponse.model_validate(c) for c in candidatos],
     )
+
+
+@router.get("/pagamentos", response_model=list[PagamentoPainelResponse])
+def pesquisar_pagamentos(
+    g: GerenciadorDep,
+    q: Annotated[str, Query(max_length=100)] = "",
+    limite: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[PagamentoPainelResponse]:
+    """Consulta segura (visão `pagamentos`), conta mascarada e sem código de barras."""
+    return [
+        PagamentoPainelResponse.model_validate(p) for p in g.pesquisar_pagamentos(q, limite=limite)
+    ]
 
 
 @router.get("/aliases", response_model=list[AliasResponse])

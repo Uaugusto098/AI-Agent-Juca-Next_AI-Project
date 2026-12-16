@@ -99,6 +99,21 @@ class AliasResponse(_Resposta):
     criado_em: datetime
 
 
+class PagamentoPainelResponse(_Resposta):
+    """Consulta do financeiro: só conta mascarada; sem conta completa nem código de barras."""
+
+    protocolo: str
+    data: date
+    valor: Decimal
+    fornecedor: str
+    centro_custo: str
+    area_dona: str | None
+    restrito: bool
+    forma: str | None
+    conta_mascarada: str | None
+    arquivo: str
+
+
 class SugerirRascunhoRequest(BaseModel):
     topicos_analista: str = ""
 
