@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Financeiro — Agente de Comprovantes</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body data-pagina="financeiro">
+  <header class="topo">
+    <a class="voltar" href="/">←</a>
+    <h1>Financeiro</h1>
+    <span id="selo-ambiente" class="selo">…</span>
+    <span id="conexao" class="conexao conexao-off">desconectado</span>
+  </header>
+  <main class="painel">
+    <section class="coluna" aria-label="Fila">
+      <nav class="abas" role="tablist">
+        <button type="button" class="aba ativa" data-aba="aberto">Abertos</button>
+        <button type="button" class="aba" data-aba="resolvido">Resolvidos</button>
+        <button type="button" class="aba" data-aba="aliases">Apelidos</button>
+      </nav>
+      <ul id="lista" class="lista"></ul>
+    </section>
+    <section class="coluna" aria-label="Detalhe">
+      <h2>Detalhe</h2>
+      <div id="detalhe" class="detalhe"><p class="vazio">Selecione um escalado da fila.</p></div>
+    </section>
+    <section class="coluna" aria-label="Eventos ao vivo">
+      <h2>Eventos ao vivo</h2>
+      <ul id="feed" class="feed"></ul>
+    </section>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

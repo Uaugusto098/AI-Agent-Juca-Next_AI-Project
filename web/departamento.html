@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Departamento — Agente de Comprovantes</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body data-pagina="departamento">
+  <header class="topo">
+    <a class="voltar" href="/">←</a>
+    <h1>Departamento</h1>
+    <span id="selo-ambiente" class="selo">…</span>
+    <label class="seletor">
+      <span>Solicitante</span>
+      <select id="solicitante"></select>
+    </label>
+  </header>
+  <main class="chat-pagina">
+    <div class="barra-status">
+      <span id="status-conversa" class="status status-nova">nova</span>
+      <button id="nova" type="button" class="botao secundario">Nova solicitação</button>
+    </div>
+    <section id="chat" class="chat" aria-live="polite"></section>
+    <section id="opcoes" class="opcoes" aria-label="Opções de pagamento"></section>
+    <p id="erro" class="erro" role="alert"></p>
+    <form id="formulario" class="envio">
+      <textarea id="texto" rows="2" required
+        placeholder="Descreva o pedido: data, valor e favorecido/descrição"></textarea>
+      <button id="enviar" type="submit" class="botao">Enviar</button>
+    </form>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>

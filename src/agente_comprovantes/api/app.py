@@ -5,11 +5,13 @@ Sem regra de negócio: `LookupError` vira 404 e `ValueError` vira 400, só isso.
 
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
+from pathlib import Path
 
 import duckdb
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from agente_comprovantes.adaptadores.canal.websocket import BarramentoWebSocket, CanalWebSocket
 from agente_comprovantes.adaptadores.repositorio.duckdb import RepositorioDuckDB
@@ -44,8 +46,10 @@ def criar_app(
     configuracao: Configuracao | None = None,
     com_llm: bool = False,
     solicitantes: Sequence[Solicitante] | None = None,
+    pasta_web: Path | None = None,
 ) -> FastAPI:
     config = configuracao or Configuracao()
+    web = pasta_web or Path(__file__).resolve().parents[3] / "web"
     barramento = barramento or BarramentoWebSocket()
 
     @asynccontextmanager
@@ -120,5 +124,22 @@ def criar_app(
     @app.websocket("/ws/eventos")
     async def eventos(websocket: WebSocket) -> None:
         await barramento.servir(websocket)
+
+    # Interface Web: StaticFiles SÓ em /static (nunca na raiz, para não interceptar
+    # /docs, /saude, /ws/eventos nem as rotas da API); as páginas saem por FileResponse.
+    if (web / "static").is_dir():
+        app.mount("/static", StaticFiles(directory=web / "static"), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def pagina_hub() -> FileResponse:
+        return FileResponse(web / "index.html")
+
+    @app.get("/ui/departamento", include_in_schema=False)
+    def pagina_departamento() -> FileResponse:
+        return FileResponse(web / "departamento.html")
+
+    @app.get("/ui/financeiro", include_in_schema=False)
+    def pagina_financeiro() -> FileResponse:
+        return FileResponse(web / "financeiro.html")
 
     return app

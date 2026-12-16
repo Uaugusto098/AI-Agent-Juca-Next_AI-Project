@@ -1,4 +1,4 @@
-"""Contrato JSON da API (espelhado nos modelos Kotlin da Fase 11). Não mude sem avisar os apps."""
+"""Contrato JSON da API (consumido pela interface Web em `web/`). Não mude sem avisar a UI."""
 
 from datetime import date, datetime
 from decimal import Decimal
