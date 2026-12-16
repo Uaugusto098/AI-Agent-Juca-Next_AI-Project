@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from agente_comprovantes.agente.copiloto_llm import MotivoFallback, OrigemRascunho
 from agente_comprovantes.dominio.modelos import Acao, Canal
 
 StatusConversa = Literal["aguardando", "escalada", "concluida"]
@@ -96,6 +97,35 @@ class AliasResponse(_Resposta):
     fornecedor: str
     confirmado_por: str
     criado_em: datetime
+
+
+class SugerirRascunhoRequest(BaseModel):
+    topicos_analista: str = ""
+
+
+class RascunhoResponse(BaseModel):
+    """Sugestão para o analista revisar: nunca é enviada nem gravada pela rota."""
+
+    rascunho: str
+    origem: OrigemRascunho
+    motivo_fallback: MotivoFallback | None = None
+
+
+class SugerirAliasRequest(BaseModel):
+    termo: str | None = None
+
+
+class CandidatoAliasResponse(_Resposta):
+    fornecedor: str
+    pontuacao: float
+
+
+class SugestaoAliasResponse(BaseModel):
+    """No máximo 5 candidatos. Gravar um apelido exige `resolver` com `confirmado_por`."""
+
+    termo: str
+    candidatos: list[CandidatoAliasResponse]
+    confirmacao_obrigatoria: Literal[True] = True
 
 
 class SolicitanteItem(_Resposta):

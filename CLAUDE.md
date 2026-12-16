@@ -14,7 +14,7 @@ Agente financeiro em Python 3.12 que atende pedidos de comprovante (CSV, Slack J
 
 ## 2. Economia de Tokens, Restrições de Leitura e Ativação de Skills (OBRIGATÓRIO)
 
-* **NUNCA carregue no contexto, terminal ou logs:** `.env`, `dados/processados/`, `*.duckdb`, `uv.lock`, `resultados/predicoes.csv` inteiro, `android/build/`, arquivos brutos inteiros de `dados/entrada/`, linhas completas, dados bancários, códigos de barras, e-mails ou dados sensíveis. Em `dados/entrada/`, é **permitido**: (a) ler os `.md` oficiais da banca sob demanda; (b) inspecionar no máximo 3–5 linhas (ou o cabeçalho de `treino/respostas_treino.csv`) para construir `tests/fixtures/` e validar esquema; e (c) **processar integralmente os 175 arquivos por código/script** retornando **somente estatísticas agregadas e padrões mascarados** (contagem por arquivo, inválidos, campos ausentes, duplicidades, encodings, divergências de layout e quarentena).
+* **NUNCA carregue no contexto, terminal ou logs:** `.env`, `dados/processados/`, `*.duckdb`, `uv.lock`, `resultados/predicoes.csv` inteiro, arquivos brutos inteiros de `dados/entrada/`, linhas completas, dados bancários, códigos de barras, e-mails ou dados sensíveis. Em `dados/entrada/`, é **permitido**: (a) ler os `.md` oficiais da banca sob demanda; (b) inspecionar no máximo 3–5 linhas (ou o cabeçalho de `treino/respostas_treino.csv`) para construir `tests/fixtures/` e validar esquema; e (c) **processar integralmente os 175 arquivos por código/script** retornando **somente estatísticas agregadas e padrões mascarados** (contagem por arquivo, inválidos, campos ausentes, duplicidades, encodings, divergências de layout e quarentena).
 
 * **Não varra o repositório inteiro:** Leia apenas os arquivos da fase/tarefa atual.
 
@@ -103,13 +103,13 @@ Agente financeiro em Python 3.12 que atende pedidos de comprovante (CSV, Slack J
 
 ### Regras Críticas de API, Aprendizado e Sandbox (Fases 9 a 11)
 
-* **API FastAPI e ordem de entrega:** Proibido `if` de regra de negócio nas rotas FastAPI; destinatário fixo (somente solicitante original); uma única conexão DuckDB reutilizada na API; não iniciar API/apps Android antes de concluir a Fase 8 (`predicoes.csv`).
+* **API FastAPI e ordem de entrega:** Proibido `if` de regra de negócio nas rotas FastAPI; destinatário fixo (somente solicitante original); uma única conexão DuckDB reutilizada na API; não iniciar API/interface Web antes de concluir a Fase 8 (`predicoes.csv`).
 
 * **Aprendizado contínuo sem fine-tuning:** Gravar em `aliases_aprendidos` e `memoria_casos` **somente após confirmação humana do financeiro** (nunca direto do chat do solicitante, prevenindo *memory poisoning*).
 
 * **Resolução de escalados:** Para casos de não encontrado/apelido, reexecutar `dominio/politica.py` em código antes de enviar; para casos sem permissão, nunca oferecer ação `enviar` na API nem no painel.
 
-* **Sandbox e Android:** `AMBIENTE=sandbox` usa apenas `dados/processados/sandbox.duckdb` (nunca altera `agente.duckdb`); nunca fixar IP da API no código Android (`local.properties`).
+* **Sandbox e Interface Web (`web/`):** `AMBIENTE=sandbox` usa apenas `dados/processados/sandbox.duckdb` (nunca altera `agente.duckdb`). A demo usa interface Web responsiva (tablet para Departamento + notebook para Financeiro) servida pelo próprio FastAPI: montar `StaticFiles` apenas em `/static` (CSS/JS) e devolver `/`, `/ui/departamento` e `/ui/financeiro` via `FileResponse` (nunca montar `StaticFiles` em `/`, para não interceptar `/docs`, `/saude` ou `/ws/eventos`). No `app.js`, usar `window.location.origin` no `fetch` e montar o WebSocket dinamicamente com `window.location.protocol` (`ws:`/`wss:`) + `window.location.host` + `/ws/eventos` (nunca fixar `localhost` ou IP).
 
 ## 7. Convenção de Entrega e Commits
 

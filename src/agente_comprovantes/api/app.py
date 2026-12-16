@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from agente_comprovantes.adaptadores.canal.websocket import BarramentoWebSocket, CanalWebSocket
 from agente_comprovantes.adaptadores.repositorio.duckdb import RepositorioDuckDB
+from agente_comprovantes.agente.copiloto_llm import GeradorTextoAPI, OrcamentoRascunho
 from agente_comprovantes.agente.grafo import GrafoAgente
 from agente_comprovantes.agente.sessao import GerenciadorSessoes
 from agente_comprovantes.api import rotas_departamento, rotas_financeiro
@@ -93,6 +94,10 @@ def criar_app(
             )
             app.state.canal = canal
             app.state.solicitantes = itens
+            # apoio lazy do financeiro: candidatos de alias e (só com --com-llm) o gerador
+            app.state.fornecedores = repositorio.listar_fornecedores_conhecidos()
+            if com_llm:
+                app.state.gerador_texto = GeradorTextoAPI(config)
             yield
 
     app = FastAPI(title="Agente de Comprovantes", lifespan=lifespan)
@@ -100,6 +105,10 @@ def criar_app(
         CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
     )
     app.state.barramento = barramento
+    # padrões do apoio lazy do financeiro: sem LLM e sem candidatos até a base ser aberta
+    app.state.gerador_texto = None
+    app.state.fornecedores = []
+    app.state.orcamento_rascunho = OrcamentoRascunho()
     if gerenciador is not None:
         itens = _itens(solicitantes or [])
         app.state.gerenciador = gerenciador

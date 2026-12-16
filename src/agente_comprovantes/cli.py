@@ -3,6 +3,7 @@
 import json
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlparse
@@ -299,3 +300,57 @@ def sandbox(
     typer.echo(f"{aprovados}/{len(resultados)} cenários passaram | banco: {caminho.name}")
     if not resultados or aprovados != len(resultados):
         raise typer.Exit(code=1)
+
+
+def _ler_linhas_interativas() -> Iterator[str]:
+    """Linhas digitadas até EOF/Ctrl-C; `typer.prompt` levanta `Abort` nesses casos."""
+    while True:
+        try:
+            yield typer.prompt("você", default="", show_default=False)
+        except typer.Abort:
+            return
+
+
+@app.command("testar-individual")
+def testar_individual(
+    solicitante: Annotated[
+        str, typer.Option(help="E-mail ou área do solicitante simulado (seed do sandbox).")
+    ] = "Marketing",
+    com_llm: Annotated[
+        bool,
+        typer.Option(
+            "--com-llm/--sem-llm",
+            help="Liga o fallback LLM da sessão (pode custar; respeita o teto de chamadas).",
+        ),
+    ] = False,
+    salvar_artefatos: Annotated[
+        bool,
+        typer.Option(
+            "--salvar-artefatos",
+            help="Grava o pacote sanitizado em saida/teste_individual/<id_sessao>/ (fora do Git).",
+        ),
+    ] = False,
+) -> None:
+    """Conversa de teste com frases livres num banco efêmero (nada oficial é tocado)."""
+    from .teste_individual import SessaoIndividual, executar_repl
+
+    try:
+        sessao = SessaoIndividual(
+            solicitante=solicitante, com_llm=com_llm, salvar_artefatos=salvar_artefatos
+        )
+    except ValueError as erro:
+        raise typer.BadParameter(str(erro)) from erro
+    typer.echo(
+        "Isolamento: banco DuckDB :memory: (agente.duckdb e sandbox.duckdb não são abertos); "
+        + (
+            "artefatos em saida/teste_individual/<id_sessao>/."
+            if salvar_artefatos
+            else "nada é gravado em disco, exceto /exportar (cenarios/propostos/)."
+        )
+    )
+    if com_llm:
+        typer.echo("AVISO: --com-llm pode gerar chamadas pagas ao provedor do .env.", err=True)
+    with sessao:
+        executar_repl(sessao, _ler_linhas_interativas(), typer.echo)
+    if salvar_artefatos:  # gravados ao fechar a sessão
+        typer.echo(f"artefatos gravados em saida/teste_individual/{sessao.id_sessao}/")

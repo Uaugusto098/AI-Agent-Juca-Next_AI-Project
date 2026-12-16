@@ -5,13 +5,25 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 
 from agente_comprovantes.adaptadores.canal.websocket import CanalWebSocket
+from agente_comprovantes.agente.copiloto_llm import (
+    GeradorTexto,
+    OrcamentoRascunho,
+    sugerir_aliases_candidatos,
+    sugerir_rascunho_com_origem,
+)
 from agente_comprovantes.agente.sessao import ItemEscalado
 from agente_comprovantes.api.esquemas import (
     AliasResponse,
+    CandidatoAliasResponse,
     EscaladoResponse,
+    RascunhoResponse,
     ResolverEscaladoRequest,
+    SugerirAliasRequest,
+    SugerirRascunhoRequest,
+    SugestaoAliasResponse,
 )
 from agente_comprovantes.api.rotas_departamento import GerenciadorDep
+from agente_comprovantes.resposta.mascaramento import sanitizar_texto_log
 
 router = APIRouter(prefix="/financeiro", tags=["financeiro"])
 
@@ -22,6 +34,26 @@ def obter_canal(request: Request) -> CanalWebSocket:
 
 
 CanalDep = Annotated[CanalWebSocket, Depends(obter_canal)]
+
+
+def obter_gerador(request: Request) -> GeradorTexto | None:
+    gerador: GeradorTexto | None = request.app.state.gerador_texto
+    return gerador
+
+
+def obter_orcamento(request: Request) -> OrcamentoRascunho:
+    orcamento: OrcamentoRascunho = request.app.state.orcamento_rascunho
+    return orcamento
+
+
+def obter_fornecedores(request: Request) -> list[str]:
+    fornecedores: list[str] = request.app.state.fornecedores
+    return fornecedores
+
+
+GeradorDep = Annotated[GeradorTexto | None, Depends(obter_gerador)]
+OrcamentoDep = Annotated[OrcamentoRascunho, Depends(obter_orcamento)]
+FornecedoresDep = Annotated[list[str], Depends(obter_fornecedores)]
 
 
 @router.get("/escalados", response_model=list[EscaladoResponse])
@@ -61,6 +93,41 @@ def resolver_escalado(
             conversa.id_pedido, conversa.solicitante_id, conversa.acao or "", conversa.resposta
         )
     return EscaladoResponse.model_validate(item)
+
+
+@router.post("/escalados/{id_escalonamento}/sugerir-rascunho", response_model=RascunhoResponse)
+def sugerir_rascunho(
+    id_escalonamento: str,
+    corpo: SugerirRascunhoRequest,
+    g: GerenciadorDep,
+    gerador: GeradorDep,
+    orcamento: OrcamentoDep,
+) -> RascunhoResponse:
+    """Sob demanda (clique do analista). Só sugere: nada é enviado nem gravado aqui."""
+    item = g.obter_escalado(id_escalonamento) or _inexistente(id_escalonamento)
+    sugerido = sugerir_rascunho_com_origem(
+        item, corpo.topicos_analista, provedor=gerador, orcamento=orcamento
+    )
+    return RascunhoResponse(
+        rascunho=sugerido.texto, origem=sugerido.origem, motivo_fallback=sugerido.motivo_fallback
+    )
+
+
+@router.post("/escalados/{id_escalonamento}/sugerir-alias", response_model=SugestaoAliasResponse)
+def sugerir_alias(
+    id_escalonamento: str,
+    corpo: SugerirAliasRequest,
+    g: GerenciadorDep,
+    fornecedores: FornecedoresDep,
+) -> SugestaoAliasResponse:
+    """Até 5 candidatos pré-filtrados. Não grava: o apelido só entra pelo `resolver`."""
+    item = g.obter_escalado(id_escalonamento) or _inexistente(id_escalonamento)
+    termo = sanitizar_texto_log((corpo.termo or item.texto_pedido).strip())
+    candidatos = sugerir_aliases_candidatos(termo, fornecedores)
+    return SugestaoAliasResponse(
+        termo=termo,
+        candidatos=[CandidatoAliasResponse.model_validate(c) for c in candidatos],
+    )
 
 
 @router.get("/aliases", response_model=list[AliasResponse])
