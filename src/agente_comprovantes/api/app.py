@@ -20,7 +20,7 @@ from agente_comprovantes.api.esquemas import SaudeResponse, SolicitanteItem
 from agente_comprovantes.api.eventos import criar_ao_evento
 from agente_comprovantes.auditoria import RegistradorAuditoria
 from agente_comprovantes.config import Configuracao
-from agente_comprovantes.container import montar_provedor_llm
+from agente_comprovantes.container import montar_memoria_duckdb, montar_provedor_llm
 from agente_comprovantes.dominio.modelos import Solicitante
 
 
@@ -55,7 +55,13 @@ def criar_app(
             return
         async with AsyncExitStack() as pilha:
             # UMA conexão DuckDB, reutilizada em todas as requisições
-            conexao = duckdb.connect(str(config.caminho_duckdb_base))
+            caminho = config.caminho_duckdb_ativo
+            if not caminho.exists():  # connect() criaria um banco vazio em silêncio
+                raise FileNotFoundError(
+                    f"banco {caminho.name} não encontrado: rode `uv run agente sandbox` "
+                    "(sandbox) ou `uv run agente carregar` (base oficial)."
+                )
+            conexao = duckdb.connect(str(caminho))
             pilha.callback(conexao.close)
             lidos = conexao.execute("SELECT nome, email, area FROM solicitantes ORDER BY nome")
             itens = [SolicitanteItem(nome=n, email=e, area=a) for n, e, a in lidos.fetchall()]
@@ -68,6 +74,7 @@ def criar_app(
                 conexao_cache = duckdb.connect(str(config.caminho_cache_llm))
                 pilha.callback(conexao_cache.close)
                 provedor = montar_provedor_llm(conexao_cache, configuracao=config).provedor
+            memoria = montar_memoria_duckdb(conexao)  # mesma conexão única da API
             grafo = GrafoAgente(
                 repositorio,
                 centros=centros,
@@ -75,8 +82,11 @@ def criar_app(
                 auditoria=RegistradorAuditoria(conexao),
                 provedor_llm=provedor,
                 ao_evento=criar_ao_evento(barramento.publicar_sync, canal),
+                memoria=memoria,
             )
-            app.state.gerenciador = GerenciadorSessoes(conexao, grafo, repositorio, centros)
+            app.state.gerenciador = GerenciadorSessoes(
+                conexao, grafo, repositorio, centros, memoria=memoria
+            )
             app.state.canal = canal
             app.state.solicitantes = itens
             yield

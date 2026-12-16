@@ -7,9 +7,11 @@ from decimal import Decimal
 import duckdb
 import pytest
 
+from agente_comprovantes.adaptadores.llm.provedor_falso import ProvedorFalso
 from agente_comprovantes.agente.copiloto import analisar_escalonamento
 from agente_comprovantes.agente.estado import EstadoPedido
 from agente_comprovantes.agente.inedito import REGRA_INEDITO
+from agente_comprovantes.agente.nos.extrair import extrair
 from agente_comprovantes.aprendizado.aliases import MemoriaCasosDuckDB
 from agente_comprovantes.dominio.modelos import (
     CampoExtraido,
@@ -198,3 +200,41 @@ def test_copiloto_inedito_sem_campos() -> None:
     analise = analisar_escalonamento(_estado(REGRA_INEDITO), pode_enviar=True)
     assert analise.acao_sugerida == "localizar_e_enviar"
     assert "não informado" in analise.resumo
+
+
+# --- integração com o nó `extrair` -------------------------------------------
+
+
+def _estado_texto(texto: str) -> EstadoPedido:
+    return EstadoPedido(pedido=_pedido().model_copy(update={"texto": texto}))
+
+
+def test_extrair_resolve_alias_por_codigo_sem_llm(mem: MemoriaCasosDuckDB) -> None:
+    mem.registrar_alias("Agência Azul", "Acme Ltda", confirmado_por="fin@olx.example")
+    falso = ProvedorFalso()
+    estado = extrair(
+        _estado_texto("comprovante da agencia azul"),
+        fornecedores_conhecidos=["ACME LTDA"],
+        provedor_llm=falso,
+        memoria=mem,
+    )
+    assert estado.campos.fornecedor == CampoExtraido(valor="ACME LTDA", origem="alias")
+    assert estado.uso_llm is False
+    assert falso.chamadas == 0
+
+
+def test_extrair_cadastro_vence_alias(mem: MemoriaCasosDuckDB) -> None:
+    mem.registrar_alias("azul", "OUTRO", confirmado_por="fin")
+    estado = extrair(
+        _estado_texto("comprovante da Acme Ltda, aquela azul"),
+        fornecedores_conhecidos=["ACME LTDA"],
+        memoria=mem,
+    )
+    assert estado.campos.fornecedor == CampoExtraido(valor="ACME LTDA", origem="cadastro")
+
+
+def test_extrair_sem_memoria_ignora_aliases() -> None:
+    estado = extrair(
+        _estado_texto("comprovante da agencia azul"), fornecedores_conhecidos=["ACME LTDA"]
+    )
+    assert estado.campos.fornecedor is None

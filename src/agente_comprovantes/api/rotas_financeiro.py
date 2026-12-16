@@ -6,7 +6,11 @@ from fastapi import APIRouter, Depends, Request
 
 from agente_comprovantes.adaptadores.canal.websocket import CanalWebSocket
 from agente_comprovantes.agente.sessao import ItemEscalado
-from agente_comprovantes.api.esquemas import EscaladoResponse, ResolverEscaladoRequest
+from agente_comprovantes.api.esquemas import (
+    AliasResponse,
+    EscaladoResponse,
+    ResolverEscaladoRequest,
+)
 from agente_comprovantes.api.rotas_departamento import GerenciadorDep
 
 router = APIRouter(prefix="/financeiro", tags=["financeiro"])
@@ -49,6 +53,7 @@ def resolver_escalado(
         protocolo=corpo.protocolo,
         justificativa=corpo.justificativa,
         resolvido_por=corpo.resolvido_por,
+        alias_aprendido=corpo.alias_aprendido,
     )
     conversa = g.obter_conversa(item.id_conversa)
     if conversa is not None:
@@ -56,3 +61,8 @@ def resolver_escalado(
             conversa.id_pedido, conversa.solicitante_id, conversa.acao or "", conversa.resposta
         )
     return EscaladoResponse.model_validate(item)
+
+
+@router.get("/aliases", response_model=list[AliasResponse])
+def listar_aliases(g: GerenciadorDep) -> list[AliasResponse]:
+    return [AliasResponse.model_validate(a) for a in g.listar_aliases()]

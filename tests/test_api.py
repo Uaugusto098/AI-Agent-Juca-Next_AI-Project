@@ -12,11 +12,14 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from agente_comprovantes.adaptadores.canal.websocket import BarramentoWebSocket, CanalWebSocket
+from agente_comprovantes.adaptadores.llm.provedor_falso import ProvedorFalso
 from agente_comprovantes.agente.grafo import SEQUENCIA, GrafoAgente
 from agente_comprovantes.agente.sessao import GerenciadorSessoes
 from agente_comprovantes.api.app import criar_app
 from agente_comprovantes.api.eventos import EventoPainel, criar_ao_evento
+from agente_comprovantes.aprendizado.aliases import MemoriaCasosDuckDB
 from agente_comprovantes.cli import app as cli_app
+from agente_comprovantes.container import montar_grafo_duckdb
 from agente_comprovantes.dominio.modelos import CentroCusto, Pagamento, Solicitante
 from agente_comprovantes.tratamento.normalizacao import nome_normalizado
 
@@ -210,3 +213,152 @@ def test_servir_usa_0_0_0_0_por_padrao(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("uvicorn.run", lambda _app, **kw: chamadas.append(kw))
     assert CliRunner().invoke(cli_app, ["servir"]).exit_code == 0
     assert chamadas == [{"host": "0.0.0.0", "port": 8000}]
+
+
+# --- ciclo de aprendizado (Fase 10B) -----------------------------------------
+
+FIN_ANA = "ana.fin@empresa.example"
+PEDIDO_AZUL = "comprovante da Agência Azul"
+
+
+class Aprendizado:
+    def __init__(self, c: TestClient, falso: ProvedorFalso, mem: MemoriaCasosDuckDB) -> None:
+        self.c, self.falso, self.mem = c, falso, mem
+
+
+@pytest.fixture
+def aprendizado() -> Iterator[Aprendizado]:
+    repo = RepositorioMemoria()
+    barramento = BarramentoWebSocket()
+    area = {s.email: s.area for s in SOLICITANTES}
+    canal = CanalWebSocket(barramento, lambda chave: area.get(chave or "", ""))
+    con = duckdb.connect(":memory:")
+    mem = MemoriaCasosDuckDB(con)
+    falso = ProvedorFalso({"agencia azul": {"fornecedor": "Agência Azul"}})
+    grafo = GrafoAgente(
+        repo,
+        fornecedores_conhecidos=sorted({p.favorecido_normalizado for p in PAGAMENTOS}),
+        provedor_llm=falso,
+        ao_evento=criar_ao_evento(barramento.publicar_sync, canal),
+        memoria=mem,
+    )
+    gerenciador = GerenciadorSessoes(
+        con, grafo, repo, {c.codigo: c for c in CENTROS}, agora=lambda: AGORA, memoria=mem
+    )
+    api = criar_app(gerenciador=gerenciador, barramento=barramento, solicitantes=SOLICITANTES)
+    with TestClient(api) as c:
+        yield Aprendizado(c, falso, mem)
+
+
+def test_ciclo_completo_apelido_aprendido_resolve_sem_llm(aprendizado: Aprendizado) -> None:
+    c, falso = aprendizado.c, aprendizado.falso
+
+    # 1. apelido desconhecido → escalar, com copiloto para o financeiro
+    r = _pedido(c, ANA, PEDIDO_AZUL)
+    assert r["acao"] == "escalar" and falso.chamadas == 1
+    (item,) = c.get("/financeiro/escalados").json()
+    assert item["pode_enviar"] is True and item["acao_sugerida"] == "localizar_e_enviar"
+    assert "AGENCIA AZUL" in item["resumo_copiloto"] and "TI" in item["resumo_copiloto"]
+    assert 0 < _linhas(item["rascunho_copiloto"]) <= 5
+    assert c.get("/financeiro/aliases").json() == []  # nada aprendido sem o financeiro
+
+    # 2. financeiro resolve e confirma o apelido
+    url = f"/financeiro/escalados/{item['id_escalonamento']}/resolver"
+    ok = c.post(
+        url,
+        json={
+            "acao_financeiro": "enviar",
+            "protocolo": "PAG-2025-000001",
+            "resolvido_por": FIN_ANA,
+            "alias_aprendido": "Agência Azul",
+        },
+    )
+    assert ok.status_code == 200, ok.text
+    conversa = c.get(f"/conversas/{r['id_conversa']}").json()
+    assert conversa["acao"] == "enviar" and conversa["solicitante_id"] == ANA
+    assert "****-9012" in conversa["resposta"]
+    (alias,) = c.get("/financeiro/aliases").json()
+    assert alias["alias_normalizado"] == "AGENCIA AZUL"
+    assert alias["fornecedor"] == "ACME LTDA" and alias["confirmado_por"] == FIN_ANA
+    caso = aprendizado.mem.buscar_caso(r["id_pedido"])
+    assert caso is not None and caso.protocolo == "PAG-2025-000001"
+
+    # 3. novo pedido com o apelido: enviar em 1 turno, sem LLM
+    with c.websocket_connect("/ws/eventos") as ws:
+        r2 = _pedido(c, ANA, PEDIDO_AZUL)
+        eventos = [ws.receive_json() for _ in range(len(SEQUENCIA) + 1)]
+    assert r2["acao"] == "enviar" and r2["status"] == "concluida"
+    assert falso.chamadas == 1
+    nos = [e for e in eventos if e["tipo"] == "no_grafo"]
+    assert nos[-1]["uso_llm"] is False
+
+
+def test_escalado_sem_permissao_nao_envia_nem_aprende(aprendizado: Aprendizado) -> None:
+    c = aprendizado.c
+    r = _pedido(c, MARCOS, "comprovante da Folha Co")
+    assert r["acao"] == "escalar"
+    (item,) = c.get("/financeiro/escalados").json()
+    assert item["pode_enviar"] is False and item["acao_sugerida"] == "encerrar_sem_envio"
+    assert _linhas(item["rascunho_copiloto"]) <= 5
+    for texto in (item["resumo_copiloto"], item["rascunho_copiloto"]):
+        assert "PAG-" not in texto and "Folha Co" not in texto and "9000" not in texto
+        assert CONTA not in texto and not re.search(r"\d{5,}", texto)
+    assert "não é permitido" in item["resumo_copiloto"]
+
+    url = f"/financeiro/escalados/{item['id_escalonamento']}/resolver"
+    negado = c.post(
+        url,
+        json={
+            "acao_financeiro": "enviar",
+            "protocolo": "PAG-2025-000004",
+            "resolvido_por": FIN_ANA,
+            "alias_aprendido": "Folha",
+        },
+    )
+    assert negado.status_code == 400
+    assert c.get("/financeiro/aliases").json() == []
+    assert aprendizado.mem.buscar_caso(r["id_pedido"]) is None
+
+    ok = c.post(url, json={"acao_financeiro": "encerrar", "resolvido_por": FIN_ANA})
+    assert ok.status_code == 200
+    caso = aprendizado.mem.buscar_caso(r["id_pedido"])
+    assert caso is not None and caso.acao == "escalar" and caso.protocolo == ""
+    assert c.get("/financeiro/aliases").json() == []  # encerrar nunca grava alias
+
+
+def test_alias_em_branco_e_conversa_nao_gravam(aprendizado: Aprendizado) -> None:
+    c = aprendizado.c
+    r = _pedido(c, ANA, PEDIDO_AZUL)
+    assert aprendizado.mem.buscar_caso(r["id_pedido"]) is None  # chat nunca grava
+    (item,) = c.get("/financeiro/escalados").json()
+    ok = c.post(
+        f"/financeiro/escalados/{item['id_escalonamento']}/resolver",
+        json={
+            "acao_financeiro": "enviar",
+            "protocolo": "PAG-2025-000001",
+            "resolvido_por": FIN_ANA,
+            "alias_aprendido": "   ",
+        },
+    )
+    assert ok.status_code == 200
+    assert c.get("/financeiro/aliases").json() == []
+
+
+def test_api_sem_memoria_lista_aliases_vazio(cliente: TestClient) -> None:
+    assert cliente.get("/financeiro/aliases").json() == []
+
+
+def test_container_isola_memoria_por_padrao(monkeypatch: pytest.MonkeyPatch) -> None:
+    class RepoContainer(RepositorioMemoria):
+        def listar_fornecedores_conhecidos(self) -> list[str]:
+            return ["ACME LTDA"]
+
+    monkeypatch.setattr(
+        "agente_comprovantes.container.RepositorioDuckDB", lambda _con: RepoContainer()
+    )
+    con = duckdb.connect(":memory:")
+    assert montar_grafo_duckdb(con, com_auditoria=False).memoria is None
+    assert isinstance(
+        montar_grafo_duckdb(con, com_auditoria=False, com_memoria=True).memoria,
+        MemoriaCasosDuckDB,
+    )

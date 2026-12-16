@@ -1,0 +1,31 @@
+nome: Folha bloqueada para Marketing
+descricao: >
+  Marketing pede a folha (CC-RH-02, restrito a RH e Finanças pela coluna `restrito`). O agente
+  escala sem enviar; o financeiro não consegue forçar o envio e só pode encerrar o caso.
+passos:
+  - acao: iniciar
+    solicitante: marta.souza@olx.example
+    texto: "Preciso do comprovante da Folha de Pagamento Interna de 05/03."
+    esperado:
+      acao: escalar
+      regra: regra_1_folha_restrito
+      uso_llm: false
+      pode_enviar: false
+      protocolo: ""
+      arquivo: ""
+      nao_contem: ["182", "Folha"]
+  - acao: resolver_escalado
+    acao_financeiro: enviar
+    protocolo: PAG-2025-900030
+    esperar_erro: ValueError
+    mensagem_contem: bloqueado
+  - acao: resolver_escalado
+    acao_financeiro: encerrar
+    justificativa: Solicitante sem permissão para a folha.
+    esperado:
+      acao: escalar
+      regra: regra_1_folha_restrito
+      pode_enviar: false
+      protocolo: ""
+      arquivo: ""
+      contem: ["não poderá enviar"]

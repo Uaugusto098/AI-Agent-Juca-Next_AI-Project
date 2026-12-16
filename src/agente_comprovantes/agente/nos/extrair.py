@@ -21,9 +21,9 @@ from agente_comprovantes.adaptadores.llm.validacao import (
 )
 from agente_comprovantes.agente.estado import EstadoPedido, registrar
 from agente_comprovantes.agente.inedito import tratar_caso_inedito
-from agente_comprovantes.dominio.modelos import CampoExtraido, CamposExtraidos
+from agente_comprovantes.dominio.modelos import CampoExtraido, CamposExtraidos, OrigemCampo
 from agente_comprovantes.dominio.politica import tem_chave_de_busca
-from agente_comprovantes.dominio.portas import ProvedorLLM
+from agente_comprovantes.dominio.portas import MemoriaCasos, ProvedorLLM
 from agente_comprovantes.tratamento.normalizacao import nome_normalizado, sem_acento
 
 NO = "extrair"
@@ -395,10 +395,12 @@ def extrair(
     *,
     fornecedores_conhecidos: Sequence[str],
     provedor_llm: ProvedorLLM | None = None,
+    memoria: MemoriaCasos | None = None,
 ) -> EstadoPedido:
     """Preenche `campos`, `tolerancia_valor`, `data_inicio` e `data_fim`.
 
-    Determinístico primeiro. A LLM só entra se há `provedor_llm` e o código não achou nenhuma
+    Determinístico primeiro. Sem fornecedor no cadastro, consulta os aliases confirmados pelo
+    financeiro (`memoria`). A LLM só entra se há `provedor_llm` e o código não achou nenhuma
     chave de busca; então `uso_llm` fica verdadeiro e a saída passa pela validação.
     """
     texto = sem_acento(estado.pedido.texto).lower()
@@ -408,10 +410,16 @@ def extrair(
     intervalo, texto = _ler_data(texto, referencia)
     valor = _ler_valor(texto)
     fornecedor = _ler_fornecedor(estado.pedido.texto, fornecedores_conhecidos)
+    origem_fornecedor: OrigemCampo = "cadastro"
+    if fornecedor is None and memoria is not None:
+        fornecedor = memoria.buscar_alias(estado.pedido.texto)
+        origem_fornecedor = "alias"
 
     estado.campos = CamposExtraidos(
         protocolo=CampoExtraido(valor=protocolo, origem="regex") if protocolo else None,
-        fornecedor=CampoExtraido(valor=fornecedor, origem="cadastro") if fornecedor else None,
+        fornecedor=(
+            CampoExtraido(valor=fornecedor, origem=origem_fornecedor) if fornecedor else None
+        ),
         valor=CampoExtraido(valor=valor.valor, origem="regex") if valor else None,
         data=CampoExtraido(valor=intervalo[0], origem="regex") if intervalo else None,
     )

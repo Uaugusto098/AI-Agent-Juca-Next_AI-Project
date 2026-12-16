@@ -17,18 +17,21 @@ from typing import Literal
 import duckdb
 from pydantic import BaseModel, Field
 
+from agente_comprovantes.agente.copiloto import analisar_escalonamento
 from agente_comprovantes.agente.estado import EstadoPedido
 from agente_comprovantes.agente.grafo import GrafoAgente
-from agente_comprovantes.dominio.modelos import Acao, CentroCusto, Pagamento, Pedido
+from agente_comprovantes.aprendizado.aliases import AliasAprendido, MemoriaCasosDuckDB
+from agente_comprovantes.dominio.modelos import Acao, CentroCusto, Decisao, Pagamento, Pedido
 from agente_comprovantes.dominio.modelos import Canal as CanalPedido
 from agente_comprovantes.dominio.politica import (
     REGRA_1,
     REGRA_2,
+    REGRA_ENVIO,
     REGRA_SOLICITANTE,
     pagamentos_distintos,
     tem_permissao,
 )
-from agente_comprovantes.dominio.portas import RepositorioComprovantes
+from agente_comprovantes.dominio.portas import MemoriaCasos, RepositorioComprovantes
 from agente_comprovantes.resposta.mascaramento import sanitizar_texto_log
 from agente_comprovantes.resposta.templates import gerar_resposta_enviar
 
@@ -133,6 +136,9 @@ class ItemEscalado(BaseModel):
     acao_financeiro: Literal["enviar", "encerrar"] | None = None
     protocolo: str | None = None
     justificativa: str | None = None
+    resumo_copiloto: str = ""
+    rascunho_copiloto: str = ""
+    acao_sugerida: Literal["encerrar_sem_envio", "localizar_e_enviar"] = "encerrar_sem_envio"
 
 
 def _opcoes_ordenadas(estado: EstadoPedido) -> list[Pagamento]:
@@ -155,11 +161,13 @@ class GerenciadorSessoes:
         centros: Mapping[str, CentroCusto],
         *,
         agora: Callable[[], datetime] = datetime.now,
+        memoria: MemoriaCasos | None = None,
     ) -> None:
         self._con = conexao
         self._grafo = grafo
         self._repo = repositorio
         self._centros = centros
+        self._memoria = memoria
         self._agora = agora
         self._lock = threading.RLock()
         self._con.execute(_CRIAR_CONVERSAS)
@@ -402,7 +410,13 @@ class GerenciadorSessoes:
 
     def _item(self, linha: tuple[object, ...]) -> ItemEscalado:
         estado = EstadoPedido.model_validate_json(str(linha[15]))
+        pode_enviar = bool(linha[7])
+        # Copiloto é função pura do estado salvo: calculado na leitura, sem coluna nem migração.
+        analise = analisar_escalonamento(estado, pode_enviar=pode_enviar)
         return ItemEscalado(
+            resumo_copiloto=analise.resumo,
+            rascunho_copiloto=analise.rascunho_resposta,
+            acao_sugerida=analise.acao_sugerida,
             id_escalonamento=str(linha[0]),
             id_conversa=str(linha[1]),
             id_pedido=str(linha[2]),
@@ -412,7 +426,7 @@ class GerenciadorSessoes:
             regra=str(linha[4]),
             motivo=str(linha[5]),
             rastro=str(linha[6]),
-            pode_enviar=bool(linha[7]),
+            pode_enviar=pode_enviar,
             status=linha[8],  # type: ignore[arg-type]
             criado_em=linha[9],  # type: ignore[arg-type]
             resolvido_em=linha[10],  # type: ignore[arg-type]
@@ -445,9 +459,34 @@ class GerenciadorSessoes:
             ).fetchone()
         return self._item(linha) if linha else None
 
+    def listar_aliases(self) -> list[AliasAprendido]:
+        """Aliases confirmados pelo financeiro. A leitura vive no adaptador de memória."""
+        if not isinstance(self._memoria, MemoriaCasosDuckDB):
+            return []
+        with self._lock:
+            return self._memoria.listar_aliases()
+
+    def _aprender(
+        self,
+        estado: EstadoPedido,
+        *,
+        decisao: Decisao,
+        resolvido_por: str,
+        alias: str | None,
+        pagamento: Pagamento | None,
+    ) -> None:
+        """Única porta de gravação da memória: só após o financeiro resolver o escalado."""
+        if self._memoria is None:
+            return
+        self._memoria.registrar_caso(estado.pedido, decisao, confirmado_por=resolvido_por)
+        if pagamento is not None and alias is not None and alias.strip():
+            self._memoria.registrar_alias(
+                alias, pagamento.favorecido_normalizado, confirmado_por=resolvido_por
+            )
+
     def _resposta_envio(
         self, item: ItemEscalado, estado: EstadoPedido, protocolo: str | None
-    ) -> str:
+    ) -> tuple[str, Pagamento]:
         """Reexecuta a política em código sobre o pagamento escolhido pelo financeiro."""
         if not item.pode_enviar:
             raise ValueError("escalado bloqueado por permissão: não pode ser enviado")
@@ -462,7 +501,7 @@ class GerenciadorSessoes:
         permitido, _ = tem_permissao(estado.solicitante, pagamento, self._centros)
         if not permitido:
             raise ValueError("a política nega o envio deste pagamento ao solicitante")
-        return gerar_resposta_enviar(pagamento)
+        return gerar_resposta_enviar(pagamento), pagamento
 
     def resolver_escalado(
         self,
@@ -472,6 +511,7 @@ class GerenciadorSessoes:
         protocolo: str | None = None,
         justificativa: str = "",
         resolvido_por: str,
+        alias_aprendido: str | None = None,
     ) -> ItemEscalado:
         with self._transacao():
             item = self.obter_escalado(id_escalonamento)
@@ -482,12 +522,28 @@ class GerenciadorSessoes:
             if not resolvido_por.strip():
                 raise ValueError("resolvido_por é obrigatório")
             estado, extra = self._carregar(item.id_conversa)
+            pagamento: Pagamento | None = None
             if acao_financeiro == "enviar":
-                resposta = self._resposta_envio(item, estado, protocolo)
+                resposta, pagamento = self._resposta_envio(item, estado, protocolo)
                 acao_final: Acao = "enviar"
+                decisao_caso = Decisao(
+                    acao="enviar",
+                    protocolo=pagamento.protocolo,
+                    arquivo=pagamento.arquivo,
+                    motivo="Envio confirmado pelo financeiro após revalidação da política.",
+                    regra=REGRA_ENVIO,
+                    resposta_rascunho=resposta,
+                )
             elif acao_financeiro == "encerrar":
                 resposta = sanitizar_texto_log("\n".join(_RESPOSTA_ENCERRADO))
                 acao_final = "escalar"
+                decisao_caso = Decisao(
+                    acao="escalar",
+                    motivo=sanitizar_texto_log(justificativa.strip())
+                    or "Encerrado pelo financeiro sem envio.",
+                    regra=item.regra,
+                    resposta_rascunho=resposta,
+                )
             else:
                 raise ValueError(f"ação inválida: {acao_financeiro!r}")
             agora = self._agora()
@@ -517,6 +573,13 @@ class GerenciadorSessoes:
                     agora,
                     item.id_conversa,
                 ],
+            )
+            self._aprender(
+                estado,
+                decisao=decisao_caso,
+                resolvido_por=resolvido_por.strip(),
+                alias=alias_aprendido,
+                pagamento=pagamento,
             )
         resolvido = self.obter_escalado(id_escalonamento)
         assert resolvido is not None

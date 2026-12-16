@@ -1,0 +1,20 @@
+nome: Falta de informação, depois envio
+descricao: >
+  Pedido vago: o agente pergunta (Regra 6). O solicitante informa data e valor e o agente
+  envia, ainda sem LLM.
+passos:
+  - acao: iniciar
+    solicitante: marta.souza@olx.example
+    texto: "Preciso de um comprovante, por favor."
+    esperado:
+      acao: pedir_informacao
+      regra: regra_6_informacao_minima
+      uso_llm: false
+  - acao: responder
+    texto: "Foi no dia 04/03, no valor de R$ 1.200,00."
+    esperado:
+      acao: enviar
+      regra: envio_permitido
+      uso_llm: false
+      protocolo: PAG-2025-900002
+      contem: ["Studio Pixel", "04/03/2025", "R$ 1.200,00"]

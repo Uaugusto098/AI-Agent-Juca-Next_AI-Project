@@ -1,0 +1,23 @@
+nome: Ambiguidade entre dois pagamentos da própria área
+descricao: >
+  TI pede um fornecedor com dois pagamentos distintos e permitidos. O agente lista as opções
+  (só data e valor, sem protocolo nem conta) e envia a escolhida.
+passos:
+  - acao: iniciar
+    solicitante: tiago.lima@olx.example
+    texto: "Preciso do comprovante da Distribuidora Norte."
+    esperado:
+      acao: pedir_informacao
+      regra: regra_3_mais_de_um_pagamento
+      uso_llm: false
+      opcoes: 2
+      contem: ["14/02/2025", "14/03/2025"]
+      nao_contem: ["PAG-"]
+  - acao: escolher
+    indice: 0
+    esperado:
+      acao: enviar
+      regra: envio_permitido
+      uso_llm: false
+      protocolo: PAG-2025-900010
+      contem: ["Distribuidora Norte", "14/02/2025", "R$ 3.300,00"]

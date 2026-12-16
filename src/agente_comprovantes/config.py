@@ -13,6 +13,8 @@ class Configuracao(BaseSettings):
     caminho_base: Path = Path("dados/entrada/base_candidato")
     # Banco gerado pela carga. `CAMINHO_DUCKDB` do .env aponta para o sandbox e não é usado aqui.
     caminho_duckdb_base: Path = Path("dados/processados/agente.duckdb")
+    # Banco sintético da demo (Fase 11): nunca compartilha arquivo com `agente.duckdb`.
+    caminho_duckdb_sandbox: Path = Path("dados/processados/sandbox.duckdb")
 
     # Fallback LLM (Fase 7). Padrão: Ollama local, custo zero. Qualquer endpoint compatível
     # com a API de chat da OpenAI serve. A chave nunca aparece em `repr` nem em logs.
@@ -25,3 +27,10 @@ class Configuracao(BaseSettings):
     llm_timeout_s: float = 20.0
     # Cache das extrações em arquivo à parte: a base de avaliação é aberta só para leitura.
     caminho_cache_llm: Path = Path("dados/processados/cache_llm.duckdb")
+
+    @property
+    def caminho_duckdb_ativo(self) -> Path:
+        """Banco da API: o sandbox em `AMBIENTE=sandbox` (padrão); senão, a base da carga."""
+        if self.ambiente.strip().lower() == "sandbox":
+            return self.caminho_duckdb_sandbox
+        return self.caminho_duckdb_base

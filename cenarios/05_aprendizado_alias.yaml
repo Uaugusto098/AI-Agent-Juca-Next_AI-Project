@@ -1,0 +1,33 @@
+nome: Aprendizado de apelido pelo financeiro
+descricao: >
+  O apelido "Agência Azul" não existe no cadastro: o agente escala. O financeiro escolhe o
+  protocolo e confirma o alias; o pedido seguinte com o apelido é atendido sem LLM.
+passos:
+  - acao: iniciar
+    solicitante: marta.souza@olx.example
+    texto: "Preciso do comprovante da Agência Azul, paguei em 13/03."
+    esperado:
+      acao: escalar
+      regra: regra_5_sem_comprovante
+      uso_llm: false
+      pode_enviar: true
+      protocolo: ""
+      arquivo: ""
+  - acao: resolver_escalado
+    acao_financeiro: enviar
+    protocolo: PAG-2025-900040
+    alias_aprendido: Agência Azul
+    esperado:
+      acao: enviar
+      protocolo: PAG-2025-900040
+      aliases_contem: ["Agência Azul"]
+      contem: ["Azul Publicidade Digital", "12/03/2025", "R$ 2.980,00"]
+  - acao: iniciar
+    solicitante: marta.souza@olx.example
+    texto: "Me manda de novo o comprovante da Agência Azul, por favor."
+    esperado:
+      acao: enviar
+      regra: envio_permitido
+      uso_llm: false
+      protocolo: PAG-2025-900040
+      contem: ["Azul Publicidade Digital"]

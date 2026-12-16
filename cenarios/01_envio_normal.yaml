@@ -1,0 +1,15 @@
+nome: Envio normal sem LLM (2ª via mais recente)
+descricao: >
+  Marketing pede um pagamento da própria área, com fornecedor, data e valor. O protocolo tem
+  três vias; vale a 2ª via de emissão mais recente. Nenhuma chamada de LLM.
+passos:
+  - acao: iniciar
+    solicitante: marta.souza@olx.example
+    texto: "Oi! Preciso do comprovante da Gráfica Aurora de 10/03, valor R$ 4.850,00."
+    esperado:
+      acao: enviar
+      regra: envio_permitido
+      uso_llm: false
+      protocolo: PAG-2025-900001
+      arquivo: sbx_aurora_2via_b.xml
+      contem: ["Gráfica Aurora", "10/03/2025", "R$ 4.850,00", "****-"]

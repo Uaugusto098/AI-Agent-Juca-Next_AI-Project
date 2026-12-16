@@ -19,7 +19,7 @@ from agente_comprovantes.agente.nos import (
 )
 from agente_comprovantes.auditoria import RegistradorAuditoria
 from agente_comprovantes.dominio.modelos import CentroCusto, Pedido
-from agente_comprovantes.dominio.portas import ProvedorLLM, RepositorioComprovantes
+from agente_comprovantes.dominio.portas import MemoriaCasos, ProvedorLLM, RepositorioComprovantes
 from agente_comprovantes.resposta.mascaramento import sanitizar_texto_log
 
 SEQUENCIA = (
@@ -54,8 +54,10 @@ class GrafoAgente:
         auditoria: RegistradorAuditoria | None = None,
         provedor_llm: ProvedorLLM | None = None,
         ao_evento: Callable[[EstadoPedido, EventoNo], None] | None = None,
+        memoria: MemoriaCasos | None = None,
     ) -> None:
         centros = centros or {c.codigo: c for c in repositorio.listar_centros()}
+        self.memoria = memoria  # `None` em avaliar/prever: aliases da demo nunca os contaminam
         self._auditoria = auditoria
         self._ao_evento = ao_evento
         self._nos: dict[str, Callable[[EstadoPedido], EstadoPedido]] = {
@@ -64,6 +66,7 @@ class GrafoAgente:
                 extrair,
                 fornecedores_conhecidos=fornecedores_conhecidos,
                 provedor_llm=provedor_llm,
+                memoria=memoria,
             ),
             "verificar_info": verificar_info,
             "buscar": partial(buscar, repositorio=repositorio),

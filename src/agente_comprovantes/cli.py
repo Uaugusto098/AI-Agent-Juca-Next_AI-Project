@@ -18,6 +18,7 @@ from .avaliacao.prever import executar_previsao
 from .config import Configuracao
 from .container import montar_grafo_duckdb, montar_provedor_llm
 from .dominio.modelos import Pedido
+from .sandbox import executar_cenarios, recriar_sandbox
 from .tratamento.carga import carregar as executar_carga
 
 CAMINHO_SPLIT = Path("avaliacao/split.json")
@@ -28,6 +29,7 @@ TETO_CHAMADAS_HOLDOUT = 10
 CAMINHO_PREDICOES = Path("resultados/predicoes.csv")
 CAMINHO_METRICAS_PREVISAO = Path("resultados/metricas_previsao.json")
 TOTAL_PREVISOES = 7800
+CAMINHO_CENARIOS = Path("cenarios")
 
 # sem variáveis locais no traceback: elas conteriam dados da base
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
@@ -274,3 +276,26 @@ def servir(
     from .api.app import criar_app
 
     uvicorn.run(criar_app(com_llm=com_llm), host=host, port=port)
+
+
+@app.command()
+def sandbox(
+    pasta: Annotated[Path, typer.Option(help="Pasta com os cenários `*.yaml`.")] = CAMINHO_CENARIOS,
+) -> None:
+    """Recria o banco do sandbox, roda os cenários da demo (sem LLM) e mostra PASS/FAIL."""
+    configuracao = Configuracao()
+    caminho = configuracao.caminho_duckdb_sandbox
+    if caminho.resolve() == configuracao.caminho_duckdb_base.resolve():
+        raise typer.BadParameter("o sandbox não pode usar o mesmo arquivo da base oficial")
+    recriar_sandbox(caminho)
+    with duckdb.connect(str(caminho)) as conexao:
+        resultados = executar_cenarios(pasta, conexao=conexao)
+    recriar_sandbox(caminho)  # a demo começa sempre do estado inicial, não do último cenário
+    for r in resultados:
+        typer.echo(f"{'PASS' if r.passou else 'FAIL'}  {r.arquivo}  {r.nome}")
+        for falha in r.falhas:
+            typer.echo(f"      - {falha}")
+    aprovados = sum(r.passou for r in resultados)
+    typer.echo(f"{aprovados}/{len(resultados)} cenários passaram | banco: {caminho.name}")
+    if not resultados or aprovados != len(resultados):
+        raise typer.Exit(code=1)

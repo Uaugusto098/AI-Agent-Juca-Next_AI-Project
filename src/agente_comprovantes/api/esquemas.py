@@ -32,6 +32,7 @@ class ResolverEscaladoRequest(BaseModel):
     protocolo: str | None = None
     justificativa: str = ""
     resolvido_por: str
+    alias_aprendido: str | None = None
 
 
 class _Resposta(BaseModel):
@@ -84,6 +85,17 @@ class EscaladoResponse(_Resposta):
     acao_financeiro: Literal["enviar", "encerrar"] | None
     protocolo: str | None
     justificativa: str | None
+    resumo_copiloto: str
+    rascunho_copiloto: str
+    acao_sugerida: Literal["encerrar_sem_envio", "localizar_e_enviar"]
+
+
+class AliasResponse(_Resposta):
+    alias_normalizado: str
+    alias_original: str
+    fornecedor: str
+    confirmado_por: str
+    criado_em: datetime
 
 
 class SolicitanteItem(_Resposta):

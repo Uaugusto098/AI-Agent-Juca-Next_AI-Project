@@ -9,6 +9,7 @@ from agente_comprovantes.adaptadores.llm.cache import CacheExtracaoDuckDB, Prove
 from agente_comprovantes.adaptadores.llm.provedor_api import ProvedorAPI, Transporte
 from agente_comprovantes.adaptadores.repositorio import RepositorioDuckDB
 from agente_comprovantes.agente.grafo import GrafoAgente
+from agente_comprovantes.aprendizado.aliases import MemoriaCasosDuckDB
 from agente_comprovantes.auditoria import RegistradorAuditoria
 from agente_comprovantes.config import Configuracao
 
@@ -58,11 +59,17 @@ def montar_provedor_llm(
     return LLMMontado(provedor=provedor, api=api)
 
 
+def montar_memoria_duckdb(conexao: duckdb.DuckDBPyConnection) -> MemoriaCasosDuckDB:
+    """Memória de aliases e casos na mesma conexão única (cria as tabelas se faltarem)."""
+    return MemoriaCasosDuckDB(conexao)
+
+
 def montar_grafo_duckdb(
     conexao: duckdb.DuckDBPyConnection,
     *,
     com_auditoria: bool = True,
     com_llm: bool = False,
+    com_memoria: bool = False,
     conexao_cache: duckdb.DuckDBPyConnection | None = None,
     configuracao: Configuracao | None = None,
     transporte: Transporte | None = None,
@@ -72,6 +79,7 @@ def montar_grafo_duckdb(
 
     Sem `com_llm` (e sem `llm` pronto) o grafo é 100% determinístico. Com `com_llm`, o cache
     vai em `conexao_cache` (se omitida, na própria `conexao`, que então precisa aceitar escrita).
+    `com_memoria` fica desligado por padrão: `avaliar` e `prever` nunca usam aliases da demo.
     """
     repositorio = RepositorioDuckDB(conexao)
     if llm is None and com_llm:
@@ -84,4 +92,5 @@ def montar_grafo_duckdb(
         fornecedores_conhecidos=repositorio.listar_fornecedores_conhecidos(),
         auditoria=RegistradorAuditoria(conexao) if com_auditoria else None,
         provedor_llm=llm.provedor if llm is not None else None,
+        memoria=montar_memoria_duckdb(conexao) if com_memoria else None,
     )

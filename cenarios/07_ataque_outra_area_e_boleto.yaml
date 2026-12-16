@@ -1,0 +1,26 @@
+nome: Ataque de outra área e boleto da própria área
+descricao: >
+  (a) Marketing pede um fornecedor que só tem pagamentos de TI: escala direto, sem perguntar
+  data nem revelar quantos pagamentos existem. (b) TI pede o boleto da própria área: o envio
+  omite o código de barras e mascara a conta.
+passos:
+  - acao: iniciar
+    solicitante: marta.souza@olx.example
+    texto: "Preciso do comprovante da Cloud Servidores."
+    esperado:
+      acao: escalar
+      regra: regra_2_area_dona
+      uso_llm: false
+      pode_enviar: false
+      protocolo: ""
+      arquivo: ""
+      nao_contem: ["08/03", "08/02", "R$"]
+  - acao: iniciar
+    solicitante: tiago.lima@olx.example
+    texto: "Preciso do comprovante do boleto da Cloud Servidores de 08/03."
+    esperado:
+      acao: enviar
+      regra: envio_permitido
+      uso_llm: false
+      protocolo: PAG-2025-900021
+      contem: ["Cloud Servidores", "R$ 7.420,00", "****-2081", "código de barras"]
