@@ -1,0 +1,523 @@
+"""Conversa em sessão: guarda o `EstadoPedido` quando o agente pergunta e retoma dele.
+
+A API (Fase 9B) só chama este gerenciador. Aqui não há regra de negócio nova: identidade,
+permissão, ambiguidade e resposta continuam nos nós do grafo e em `dominio/politica.py`.
+Destinatário fixo: toda resposta é anexada à conversa do solicitante original.
+"""
+
+import json
+import threading
+import uuid
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
+
+import duckdb
+from pydantic import BaseModel, Field
+
+from agente_comprovantes.agente.estado import EstadoPedido
+from agente_comprovantes.agente.grafo import GrafoAgente
+from agente_comprovantes.dominio.modelos import Acao, CentroCusto, Pagamento, Pedido
+from agente_comprovantes.dominio.modelos import Canal as CanalPedido
+from agente_comprovantes.dominio.politica import (
+    REGRA_1,
+    REGRA_2,
+    REGRA_SOLICITANTE,
+    pagamentos_distintos,
+    tem_permissao,
+)
+from agente_comprovantes.dominio.portas import RepositorioComprovantes
+from agente_comprovantes.resposta.mascaramento import sanitizar_texto_log
+from agente_comprovantes.resposta.templates import gerar_resposta_enviar
+
+StatusConversa = Literal["aguardando", "escalada", "concluida"]
+_STATUS_POR_ACAO: dict[Acao, StatusConversa] = {
+    "pedir_informacao": "aguardando",
+    "escalar": "escalada",
+    "enviar": "concluida",
+}
+REGRAS_SEM_ENVIO = frozenset({REGRA_1, REGRA_2, REGRA_SOLICITANTE})
+
+_CRIAR_CONVERSAS = """
+CREATE TABLE IF NOT EXISTS conversas (
+    id_conversa VARCHAR PRIMARY KEY,
+    id_pedido VARCHAR NOT NULL,
+    solicitante_id VARCHAR,
+    canal VARCHAR NOT NULL,
+    status VARCHAR NOT NULL,
+    acao VARCHAR,
+    regra VARCHAR,
+    resposta VARCHAR,
+    estado_json VARCHAR NOT NULL,
+    mensagens_json VARCHAR NOT NULL,
+    criado_em TIMESTAMP NOT NULL,
+    atualizado_em TIMESTAMP NOT NULL
+)
+"""
+_CRIAR_ESCALONAMENTOS = """
+CREATE TABLE IF NOT EXISTS escalonamentos (
+    id_escalonamento VARCHAR PRIMARY KEY,
+    id_conversa VARCHAR NOT NULL,
+    id_pedido VARCHAR NOT NULL,
+    solicitante_id VARCHAR,
+    regra VARCHAR NOT NULL,
+    motivo VARCHAR NOT NULL,
+    rastro VARCHAR NOT NULL,
+    pode_enviar BOOLEAN NOT NULL,
+    status VARCHAR NOT NULL,
+    acao_financeiro VARCHAR,
+    protocolo VARCHAR,
+    justificativa VARCHAR,
+    resolvido_por VARCHAR,
+    criado_em TIMESTAMP NOT NULL,
+    resolvido_em TIMESTAMP
+)
+"""
+
+_RESPOSTA_ENCERRADO = (
+    "Olá! O time financeiro analisou o seu pedido e não poderá enviar o comprovante.",
+    "Se precisar, faça um novo pedido com mais detalhes ou procure o financeiro.",
+)
+
+
+# --- contratos ---------------------------------------------------------------
+
+
+class MensagemConversa(BaseModel):
+    papel: Literal["usuario", "agente"]
+    texto: str
+    em: datetime
+
+
+class OpcaoAmbiguidade(BaseModel):
+    """Só o que o solicitante precisa para escolher: nunca protocolo nem conta."""
+
+    indice: int
+    data: date
+    valor: Decimal
+
+
+class ResumoConversa(BaseModel):
+    id_conversa: str
+    id_pedido: str
+    solicitante_id: str | None
+    canal: CanalPedido
+    status: StatusConversa
+    acao: Acao | None
+    regra: str | None
+    resposta: str
+    opcoes: list[OpcaoAmbiguidade] = Field(default_factory=list)
+    mensagens: list[MensagemConversa] = Field(default_factory=list)
+    id_escalonamento: str | None = None
+    criado_em: datetime
+    atualizado_em: datetime
+
+
+class ItemEscalado(BaseModel):
+    id_escalonamento: str
+    id_conversa: str
+    id_pedido: str
+    solicitante_id: str | None
+    area: str | None
+    texto_pedido: str
+    regra: str
+    motivo: str
+    rastro: str
+    pode_enviar: bool
+    status: Literal["aberto", "resolvido"]
+    criado_em: datetime
+    resolvido_em: datetime | None = None
+    resolvido_por: str | None = None
+    acao_financeiro: Literal["enviar", "encerrar"] | None = None
+    protocolo: str | None = None
+    justificativa: str | None = None
+
+
+def _opcoes_ordenadas(estado: EstadoPedido) -> list[Pagamento]:
+    """Mesma ordem do template (data, valor); o índice de `escolher_opcao` é estável."""
+    return sorted(estado.opcoes_ambiguas, key=lambda p: (p.data, p.valor, p.protocolo))
+
+
+def _resposta_final(estado: EstadoPedido) -> str:
+    return estado.decisao.resposta_rascunho if estado.decisao else ""
+
+
+class GerenciadorSessoes:
+    """Uma única conexão DuckDB; todas as operações são serializadas por um lock."""
+
+    def __init__(
+        self,
+        conexao: duckdb.DuckDBPyConnection,
+        grafo: GrafoAgente,
+        repositorio: RepositorioComprovantes,
+        centros: Mapping[str, CentroCusto],
+        *,
+        agora: Callable[[], datetime] = datetime.now,
+    ) -> None:
+        self._con = conexao
+        self._grafo = grafo
+        self._repo = repositorio
+        self._centros = centros
+        self._agora = agora
+        self._lock = threading.RLock()
+        self._con.execute(_CRIAR_CONVERSAS)
+        self._con.execute(_CRIAR_ESCALONAMENTOS)
+
+    # --- infraestrutura -----------------------------------------------------
+
+    @contextmanager
+    def _transacao(self) -> Iterator[None]:
+        with self._lock:
+            self._con.begin()
+            try:
+                yield
+            except BaseException:
+                self._con.rollback()
+                raise
+            self._con.commit()
+
+    def _carregar(self, id_conversa: str) -> tuple[EstadoPedido, dict[str, object]]:
+        linha = self._con.execute(
+            "SELECT estado_json, mensagens_json, status, canal, criado_em "
+            "FROM conversas WHERE id_conversa = ?",
+            [id_conversa],
+        ).fetchone()
+        if linha is None:
+            raise LookupError(f"conversa não encontrada: {id_conversa}")
+        estado = EstadoPedido.model_validate_json(linha[0])
+        extra: dict[str, object] = {
+            "mensagens": [MensagemConversa(**m) for m in json.loads(linha[1])],
+            "status": linha[2],
+            "canal": linha[3],
+            "criado_em": linha[4],
+        }
+        return estado, extra
+
+    @staticmethod
+    def _serializar_mensagens(mensagens: list[MensagemConversa]) -> str:
+        return json.dumps([m.model_dump(mode="json") for m in mensagens])
+
+    def _novo_escalonamento(self, id_conversa: str, estado: EstadoPedido) -> str:
+        decisao = estado.decisao
+        assert decisao is not None
+        id_esc = f"ESC-{uuid.uuid4().hex[:12]}"
+        self._con.execute(
+            "INSERT INTO escalonamentos (id_escalonamento, id_conversa, id_pedido, "
+            "solicitante_id, regra, motivo, rastro, pode_enviar, status, criado_em) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'aberto', ?)",
+            [
+                id_esc,
+                id_conversa,
+                estado.pedido.id_pedido,
+                estado.pedido.solicitante_id,
+                decisao.regra,
+                decisao.motivo,
+                " -> ".join(e.no for e in estado.eventos),
+                decisao.regra not in REGRAS_SEM_ENVIO,
+                self._agora(),
+            ],
+        )
+        return id_esc
+
+    def _gravar_resultado(
+        self,
+        id_conversa: str,
+        estado: EstadoPedido,
+        mensagens: list[MensagemConversa],
+    ) -> None:
+        """Atualiza `conversas` conforme a decisão e abre escalonamento se virou `escalar`."""
+        decisao = estado.decisao
+        assert decisao is not None
+        status: StatusConversa = _STATUS_POR_ACAO[decisao.acao]
+        agora = self._agora()
+        mensagens.append(
+            MensagemConversa(papel="agente", texto=decisao.resposta_rascunho, em=agora)
+        )
+        self._con.execute(
+            "UPDATE conversas SET status = ?, acao = ?, regra = ?, resposta = ?, "
+            "estado_json = ?, mensagens_json = ?, atualizado_em = ? WHERE id_conversa = ?",
+            [
+                status,
+                decisao.acao,
+                decisao.regra,
+                decisao.resposta_rascunho,
+                estado.model_dump_json(),
+                self._serializar_mensagens(mensagens),
+                agora,
+                id_conversa,
+            ],
+        )
+        if decisao.acao == "escalar":
+            self._novo_escalonamento(id_conversa, estado)
+
+    # --- conversa -----------------------------------------------------------
+
+    def iniciar_conversa(
+        self, solicitante_id: str, texto: str, *, canal: CanalPedido = "slack"
+    ) -> ResumoConversa:
+        with self._transacao():
+            agora = self._agora()
+            id_conversa = f"CONV-{uuid.uuid4().hex[:12]}"
+            pedido = Pedido(
+                id_pedido=f"PED-{uuid.uuid4().hex[:12]}",
+                canal=canal,
+                solicitante_id=solicitante_id,
+                texto=texto,
+                data_envio=agora,
+            )
+            estado = self._grafo.executar(pedido)
+            mensagens = [MensagemConversa(papel="usuario", texto=texto, em=agora)]
+            self._con.execute(
+                "INSERT INTO conversas (id_conversa, id_pedido, solicitante_id, canal, status, "
+                "estado_json, mensagens_json, criado_em, atualizado_em) "
+                "VALUES (?, ?, ?, ?, 'aguardando', ?, ?, ?, ?)",
+                [
+                    id_conversa,
+                    pedido.id_pedido,
+                    solicitante_id,
+                    canal,
+                    estado.model_dump_json(),
+                    self._serializar_mensagens(mensagens),
+                    agora,
+                    agora,
+                ],
+            )
+            self._gravar_resultado(id_conversa, estado, mensagens)
+        resumo = self.obter_conversa(id_conversa)
+        assert resumo is not None
+        return resumo
+
+    def obter_conversa(self, id_conversa: str) -> ResumoConversa | None:
+        with self._lock:
+            linha = self._con.execute(
+                "SELECT id_pedido, solicitante_id, canal, status, acao, regra, resposta, "
+                "estado_json, mensagens_json, criado_em, atualizado_em "
+                "FROM conversas WHERE id_conversa = ?",
+                [id_conversa],
+            ).fetchone()
+            if linha is None:
+                return None
+            esc = self._con.execute(
+                "SELECT id_escalonamento FROM escalonamentos WHERE id_conversa = ? "
+                "ORDER BY criado_em DESC LIMIT 1",
+                [id_conversa],
+            ).fetchone()
+        estado = EstadoPedido.model_validate_json(linha[7])
+        opcoes = (
+            [
+                OpcaoAmbiguidade(indice=i, data=p.data, valor=p.valor)
+                for i, p in enumerate(_opcoes_ordenadas(estado))
+            ]
+            if linha[3] == "aguardando"
+            else []
+        )
+        return ResumoConversa(
+            id_conversa=id_conversa,
+            id_pedido=linha[0],
+            solicitante_id=linha[1],
+            canal=linha[2],
+            status=linha[3],
+            acao=linha[4],
+            regra=linha[5],
+            resposta=linha[6] or "",
+            opcoes=opcoes,
+            mensagens=[MensagemConversa(**m) for m in json.loads(linha[8])],
+            id_escalonamento=esc[0] if esc else None,
+            criado_em=linha[9],
+            atualizado_em=linha[10],
+        )
+
+    def _carregar_aguardando(
+        self, id_conversa: str, solicitante_id: str | None
+    ) -> tuple[EstadoPedido, list[MensagemConversa]]:
+        estado, extra = self._carregar(id_conversa)
+        if extra["status"] != "aguardando":
+            raise ValueError(
+                f"conversa {id_conversa} não está aguardando (status {extra['status']})"
+            )
+        if solicitante_id is not None and solicitante_id != estado.pedido.solicitante_id:
+            raise ValueError("solicitante diferente do original da conversa")
+        mensagens = extra["mensagens"]
+        assert isinstance(mensagens, list)
+        return estado, mensagens
+
+    @staticmethod
+    def _limpar_para_retomada(estado: EstadoPedido) -> None:
+        estado.decisao = None
+        estado.candidatos = []
+        estado.candidatos_permitidos = []
+        estado.opcoes_ambiguas = []
+        estado.regra_bloqueio = None
+
+    def responder_mensagem(
+        self, id_conversa: str, texto_usuario: str, *, solicitante_id: str | None = None
+    ) -> ResumoConversa:
+        with self._transacao():
+            estado, mensagens = self._carregar_aguardando(id_conversa, solicitante_id)
+            mensagens.append(
+                MensagemConversa(papel="usuario", texto=texto_usuario, em=self._agora())
+            )
+            self._limpar_para_retomada(estado)
+            estado = self._grafo.extrair_campos_mensagem(estado, texto_usuario)
+            if estado.decisao is None:
+                estado = self._grafo.executar_a_partir_de(estado, "verificar_info")
+            self._gravar_resultado(id_conversa, estado, mensagens)
+        resumo = self.obter_conversa(id_conversa)
+        assert resumo is not None
+        return resumo
+
+    def escolher_opcao(
+        self, id_conversa: str, indice: int, *, solicitante_id: str | None = None
+    ) -> ResumoConversa:
+        with self._transacao():
+            estado, mensagens = self._carregar_aguardando(id_conversa, solicitante_id)
+            opcoes = _opcoes_ordenadas(estado)
+            if not opcoes:
+                raise ValueError("conversa sem opções de ambiguidade")
+            if not 0 <= indice < len(opcoes):
+                raise ValueError(f"índice de opção inválido: {indice}")
+            escolhida = opcoes[indice]
+            if estado.solicitante is None:
+                raise ValueError("conversa sem solicitante identificado")
+            permitido, _ = tem_permissao(estado.solicitante, escolhida, self._centros)
+            if not permitido:
+                raise ValueError("opção não permitida pela política")
+            self._limpar_para_retomada(estado)
+            estado.candidatos_permitidos = [escolhida]
+            estado = self._grafo.executar_a_partir_de(estado, "responder")
+            self._gravar_resultado(id_conversa, estado, mensagens)
+        resumo = self.obter_conversa(id_conversa)
+        assert resumo is not None
+        return resumo
+
+    # --- escalados ----------------------------------------------------------
+
+    _COLUNAS_ESC = (
+        "e.id_escalonamento, e.id_conversa, e.id_pedido, e.solicitante_id, e.regra, e.motivo, "
+        "e.rastro, e.pode_enviar, e.status, e.criado_em, e.resolvido_em, e.resolvido_por, "
+        "e.acao_financeiro, e.protocolo, e.justificativa, c.estado_json"
+    )
+
+    def _item(self, linha: tuple[object, ...]) -> ItemEscalado:
+        estado = EstadoPedido.model_validate_json(str(linha[15]))
+        return ItemEscalado(
+            id_escalonamento=str(linha[0]),
+            id_conversa=str(linha[1]),
+            id_pedido=str(linha[2]),
+            solicitante_id=None if linha[3] is None else str(linha[3]),
+            area=estado.solicitante.area if estado.solicitante else None,
+            texto_pedido=estado.pedido.texto,
+            regra=str(linha[4]),
+            motivo=str(linha[5]),
+            rastro=str(linha[6]),
+            pode_enviar=bool(linha[7]),
+            status=linha[8],  # type: ignore[arg-type]
+            criado_em=linha[9],  # type: ignore[arg-type]
+            resolvido_em=linha[10],  # type: ignore[arg-type]
+            resolvido_por=linha[11],  # type: ignore[arg-type]
+            acao_financeiro=linha[12],  # type: ignore[arg-type]
+            protocolo=linha[13],  # type: ignore[arg-type]
+            justificativa=linha[14],  # type: ignore[arg-type]
+        )
+
+    def listar_escalados(self, status: str | None = "aberto") -> list[ItemEscalado]:
+        sql = (
+            f"SELECT {self._COLUNAS_ESC} FROM escalonamentos e JOIN conversas c USING (id_conversa)"
+        )
+        parametros: list[str] = []
+        if status is not None:
+            sql += " WHERE e.status = ?"
+            parametros.append(status)
+        with self._lock:
+            linhas = self._con.execute(
+                sql + " ORDER BY e.criado_em, e.id_escalonamento", parametros
+            )
+            return [self._item(linha) for linha in linhas.fetchall()]
+
+    def obter_escalado(self, id_escalonamento: str) -> ItemEscalado | None:
+        with self._lock:
+            linha = self._con.execute(
+                f"SELECT {self._COLUNAS_ESC} FROM escalonamentos e "
+                "JOIN conversas c USING (id_conversa) WHERE e.id_escalonamento = ?",
+                [id_escalonamento],
+            ).fetchone()
+        return self._item(linha) if linha else None
+
+    def _resposta_envio(
+        self, item: ItemEscalado, estado: EstadoPedido, protocolo: str | None
+    ) -> str:
+        """Reexecuta a política em código sobre o pagamento escolhido pelo financeiro."""
+        if not item.pode_enviar:
+            raise ValueError("escalado bloqueado por permissão: não pode ser enviado")
+        if not protocolo or not protocolo.strip():
+            raise ValueError("enviar exige o protocolo escolhido")
+        if estado.solicitante is None:
+            raise ValueError("solicitante não identificado: não pode receber envio")
+        achados = pagamentos_distintos(self._repo.buscar_pagamentos(protocolo=protocolo.strip()))
+        if not achados:
+            raise ValueError("protocolo não encontrado")
+        pagamento = achados[0]
+        permitido, _ = tem_permissao(estado.solicitante, pagamento, self._centros)
+        if not permitido:
+            raise ValueError("a política nega o envio deste pagamento ao solicitante")
+        return gerar_resposta_enviar(pagamento)
+
+    def resolver_escalado(
+        self,
+        id_escalonamento: str,
+        *,
+        acao_financeiro: Literal["enviar", "encerrar"],
+        protocolo: str | None = None,
+        justificativa: str = "",
+        resolvido_por: str,
+    ) -> ItemEscalado:
+        with self._transacao():
+            item = self.obter_escalado(id_escalonamento)
+            if item is None:
+                raise LookupError(f"escalado não encontrado: {id_escalonamento}")
+            if item.status != "aberto":
+                raise ValueError("escalado já resolvido")
+            if not resolvido_por.strip():
+                raise ValueError("resolvido_por é obrigatório")
+            estado, extra = self._carregar(item.id_conversa)
+            if acao_financeiro == "enviar":
+                resposta = self._resposta_envio(item, estado, protocolo)
+                acao_final: Acao = "enviar"
+            elif acao_financeiro == "encerrar":
+                resposta = sanitizar_texto_log("\n".join(_RESPOSTA_ENCERRADO))
+                acao_final = "escalar"
+            else:
+                raise ValueError(f"ação inválida: {acao_financeiro!r}")
+            agora = self._agora()
+            mensagens = extra["mensagens"]
+            assert isinstance(mensagens, list)
+            mensagens.append(MensagemConversa(papel="agente", texto=resposta, em=agora))
+            self._con.execute(
+                "UPDATE escalonamentos SET status = 'resolvido', acao_financeiro = ?, "
+                "protocolo = ?, justificativa = ?, resolvido_por = ?, resolvido_em = ? "
+                "WHERE id_escalonamento = ?",
+                [
+                    acao_financeiro,
+                    protocolo.strip() if acao_financeiro == "enviar" and protocolo else None,
+                    justificativa,
+                    resolvido_por.strip(),
+                    agora,
+                    id_escalonamento,
+                ],
+            )
+            self._con.execute(
+                "UPDATE conversas SET status = 'concluida', acao = ?, resposta = ?, "
+                "mensagens_json = ?, atualizado_em = ? WHERE id_conversa = ?",
+                [
+                    acao_final,
+                    resposta,
+                    self._serializar_mensagens(mensagens),
+                    agora,
+                    item.id_conversa,
+                ],
+            )
+        resolvido = self.obter_escalado(id_escalonamento)
+        assert resolvido is not None
+        return resolvido
