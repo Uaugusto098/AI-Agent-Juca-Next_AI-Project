@@ -1,6 +1,6 @@
 # Registro do Uso de IA (`docs/uso_ia.md`)
 
-Documentação transparente das ferramentas de IA utilizadas no desenvolvimento do **Agente de Comprovantes (OLX)**, da metodologia de governança, dos principais prompts e das sugestões aceitas ou rejeitadas com justificativa técnica (atualizado até o **1º teste real com LLM — Fase 7C**).
+Documentação transparente das ferramentas de IA utilizadas no desenvolvimento do **Agente de Comprovantes (OLX)**, da metodologia de governança, dos principais prompts e das sugestões aceitas ou rejeitadas com justificativa técnica (atualizado até a **validação única no holdout — Fase 8A**).
 
 ---
 
@@ -48,6 +48,7 @@ O projeto adotou uma arquitetura de desenvolvimento com **separação de papéis
 | **Fase 5** | Processador `structlog` mascarando textos/logs e poupando `id_pedido`, `protocolo` e `arquivo`; `RepositorioDuckDB` retornando vazio sem critério | Evita vazamento bancário em logs sem corromper identificadores de rastreio nem despejar a visão `pagamentos` inteira. |
 | **Fase 6** | **Cache do catálogo de fornecedores em `extrair.py`** | Reduziu o tempo de `uv run agente avaliar` (150 `dev`) de **`70,9 s` para `17 s`** (~`4,1x` mais rápido) mantendo métricas idênticas (`0` envios indevidos, `94,67%` de acurácia). |
 | **Fase 7C** | **Fallback LLM (`gemini-3.5-flash-lite` + `extracao_v1`) com `LLM_MAX_CHAMADAS=15` e `cache_llm.duckdb`** | Elevou a acurácia em `dev` de **`94,67%` para `98,00%` (`+3,33 p.p.`)** com **`0` envios indevidos**, acionando LLM em apenas `4,67%` (`7/150`) dos pedidos e comprovando `7/7` `cache_hits` na Rodada 2 (`38,6 s → 18,7 s`). |
+| **Fase 8A** | **Validação única no holdout (`50` pedidos) com trava `FileExistsError`, sem `erros_holdout.csv` e teto de `10` chamadas** | Comprovou generalização sem *data leakage*: **`92,00%` (`46/50`)**, **`0` envios indevidos** (precisão `1,00` em `enviar` e `escalar`), `94,0%` resolvidos sem LLM (`3/50`) e todos os `4` erros no lado seguro (`pedir_informacao`). |
 
 ### 4.2. Sugestões Rejeitadas (e por quê)
 
@@ -64,19 +65,18 @@ O projeto adotou uma arquitetura de desenvolvimento com **separação de papéis
 
 ---
 
-## 5. Evolução Verificada: Baseline Fase 6 vs. 1º Teste Real com LLM (Fase 7C)
+## 5. Evolução Verificada: Dev (`150`) vs. Holdout (`50`)
 
-| Métrica (`150` de `dev`) | Fase 6 (`--sem-llm`) | Fase 7C (`--com-llm`, Rodada 1) | Fase 7C (Rodada 2 — Cache) |
+| Métrica | Fase 6 (`dev`, `--sem-llm`) | Fase 7C (`dev`, `--com-llm` R1 / R2 Cache) | Fase 8A (`holdout`, `50` cegos) |
 | :--- | :--- | :--- | :--- |
 | **Envios indevidos** | `0` | **`0`** | **`0`** |
-| **Acurácia geral** | `94,67%` (`142/150`) | **`98,00%`** (`147/150`) | **`98,00%`** (`147/150`) |
-| **Protocolo / arquivo em `enviar` (`n=75`)** | `97,33%` (`73/75`) | `97,33%` (`73/75`) | `97,33%` (`73/75`) |
-| **`%` resolvidos sem LLM** | `100%` | **`95,33%`** (`7` chamadas) | **`95,33%`** (`0` chamadas / `7` hits) |
-| **Erros restantes** | `8` (`extracao`) | **`3`** (`2` `extracao`, `1` `busca`) | **`3`** |
-| **Integridade de saída** | `0` violações | `0` violações | `0` violações |
-| **Tempo total** | `17,2 s` | `38,6 s` | **`18,7 s`** |
+| **Precisão em `enviar` / `escalar`** | `1,00` / `1,00` | `1,00` / `1,00` | **`1,00` / `1,00`** |
+| **Acurácia geral** | `94,67%` (`142/150`) | **`98,00%`** (`147/150`) | **`92,00%`** (`46/50`) |
+| **`%` resolvidos sem LLM** | `100%` | `95,33%` (`7/150` chamadas; `7/7` hits na R2) | **`94,00%`** (`3/50` chamadas) |
+| **Erros restantes** | `8` (`extracao`) | `3` (`2` `extracao`, `1` `busca`) | `4` (`1` `enviar→pedir_info`, `3` `escalar→pedir_info`) |
+| **Tempo total** | `17,2 s` | `38,6 s` (R1) / `18,7 s` (R2) | Execução única travada (`FileExistsError`) |
 
-- **Consumo real (`gemini-3.5-flash-lite`, prompt `extracao_v1`):** média de **`806` tokens de entrada** e **`40` de saída** por chamada (`5.642` / `281` no total). Projeção para `8.000` pedidos (`4,67%` fallback): **`~373` chamadas** (`~301 mil` tokens de entrada / `~15 mil` de saída).
-- **Ponto de atenção aberto:** apenas `1` pedido de `pedir_informacao` migrou para `escalar` (Regra 5); os `2` erros restantes de `enviar → pedir_informacao` não passam pelo fallback.
+- **Análise `Dev` vs. `Holdout`:** a diferença de `6,00 p.p.` reflete o tamanho da amostra (`1` erro em `50` vale `2,00 p.p.`), mantendo o mesmo padrão estrutural (`~94–95%` determinístico, `0` envios indevidos e `100%` dos erros no lado seguro `pedir_informacao`).
+- **Consumo e observação para `docs/custo.md`:** média empírica medida em `dev` de **`806` tokens de entrada** e **`40` de saída** por chamada (`gemini-3.5-flash-lite`, `extracao_v1`), com taxa de acionamento entre `4,67%` (`dev`) e `6,0%` (`holdout`). Nas `3` chamadas do holdout o contador registrou `0 / 0` tokens — ponto registrado para inspeção somente em código (`provedor_api.py` / `avaliar.py`, **sem rerodar o holdout**) antes de consolidar `docs/custo.md`.
 
-> *Nota: a validação única no holdout (`50` pedidos) e os números finais de `resultados/predicoes.csv` (Fase 8) serão consolidados na próxima etapa.*
+> *Nota: os números finais de `resultados/predicoes.csv` (7.800 pedidos — Etapa 8B) e o fechamento de `docs/custo.md` serão incorporados na sequência.*

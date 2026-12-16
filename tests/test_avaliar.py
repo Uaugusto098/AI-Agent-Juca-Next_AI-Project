@@ -1,11 +1,16 @@
 """Métricas e classificação de causa do motor de avaliação (sem DuckDB, sem LLM)."""
 
+import json
 from datetime import date, datetime
 from decimal import Decimal
+from pathlib import Path
+from typing import Any
 
+import duckdb
 import pytest
 
 from agente_comprovantes.agente.estado import EstadoPedido, registrar
+from agente_comprovantes.avaliacao import avaliar as modulo_avaliar
 from agente_comprovantes.avaliacao.avaliar import (
     CAUSAS,
     CasoAvaliado,
@@ -13,7 +18,10 @@ from agente_comprovantes.avaliacao.avaliar import (
     acuracia_arquivo_enviar,
     acuracia_geral,
     acuracia_protocolo_enviar,
+    avaliar_dev,
+    avaliar_holdout,
     calcular_metricas,
+    carregar_holdout,
     causas_de_erro,
     classificar_causa,
     envios_indevidos,
@@ -351,3 +359,104 @@ def test_agregacao_de_causas_e_do_csv_de_erros() -> None:
     assert metricas["tempo_total_s"] == 1.5
     assert metricas["latencia_media_ms"] == 5.0
     assert metricas["erros_por_causa"]["extracao"] == 2
+
+
+# --- isolamento dev x holdout -------------------------------------------------------------
+
+IDS_DEV = [f"D{i:03d}" for i in range(150)]
+IDS_HOLDOUT = [f"H{i:03d}" for i in range(50)]
+
+
+def _escrever_split(caminho: Path, dev: list[str], holdout: list[str]) -> Path:
+    caminho.write_text(json.dumps({"dev": dev, "holdout": holdout}), encoding="utf-8")
+    return caminho
+
+
+@pytest.fixture
+def ids_vistos(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], str]]:
+    """Troca a execução do grafo por um espião que só registra quais ids foram avaliados."""
+    vistos: list[tuple[list[str], str]] = []
+
+    def espiao(
+        _conexao: Any, ids: list[str], conjunto: str, _llm: Any
+    ) -> tuple[list[CasoAvaliado], dict[str, Any]]:
+        vistos.append((list(ids), conjunto))
+        return [], {"conjunto": conjunto, "n_pedidos": len(ids), "envios_indevidos": 0}
+
+    monkeypatch.setattr(modulo_avaliar, "_rodar_conjunto", espiao)
+    return vistos
+
+
+def test_avaliar_dev_so_le_dev_e_avaliar_holdout_so_le_holdout(
+    tmp_path: Path, ids_vistos: list[tuple[list[str], str]]
+) -> None:
+    split = _escrever_split(tmp_path / "split.json", IDS_DEV, IDS_HOLDOUT)
+    conexao = duckdb.connect(":memory:")
+
+    avaliar_dev(conexao, split, tmp_path / "m_dev.json", tmp_path / "erros_dev.csv")
+    avaliar_holdout(conexao, split, tmp_path / "m_holdout.json")
+
+    assert ids_vistos == [(IDS_DEV, "dev"), (IDS_HOLDOUT, "holdout")]
+    assert not set(ids_vistos[0][0]) & set(ids_vistos[1][0])
+    assert json.loads((tmp_path / "m_dev.json").read_text("utf-8"))["conjunto"] == "dev"
+    assert json.loads((tmp_path / "m_holdout.json").read_text("utf-8"))["conjunto"] == "holdout"
+
+
+def test_avaliar_holdout_nao_le_a_chave_dev(
+    tmp_path: Path, ids_vistos: list[tuple[list[str], str]]
+) -> None:
+    caminho = tmp_path / "split.json"
+    caminho.write_text(json.dumps({"holdout": IDS_HOLDOUT}), encoding="utf-8")  # sem `dev`
+    avaliar_holdout(duckdb.connect(":memory:"), caminho, tmp_path / "m.json")
+    assert ids_vistos == [(IDS_HOLDOUT, "holdout")]
+
+
+def test_avaliar_holdout_grava_so_o_json_agregado(
+    tmp_path: Path, ids_vistos: list[tuple[list[str], str]]
+) -> None:
+    split = _escrever_split(tmp_path / "split.json", IDS_DEV, IDS_HOLDOUT)
+    saida = tmp_path / "saida" / "metricas_holdout.json"
+    avaliar_holdout(duckdb.connect(":memory:"), split, saida)
+    assert sorted(p.name for p in saida.parent.iterdir()) == ["metricas_holdout.json"]
+    assert not list(tmp_path.glob("**/*.csv"))
+
+
+def test_avaliar_holdout_recusa_segunda_medicao(
+    tmp_path: Path, ids_vistos: list[tuple[list[str], str]]
+) -> None:
+    split = _escrever_split(tmp_path / "split.json", IDS_DEV, IDS_HOLDOUT)
+    saida = tmp_path / "metricas_holdout.json"
+    conexao = duckdb.connect(":memory:")
+    avaliar_holdout(conexao, split, saida)
+    primeira = saida.read_text("utf-8")
+    with pytest.raises(FileExistsError):
+        avaliar_holdout(conexao, split, saida)
+    assert saida.read_text("utf-8") == primeira
+    assert len(ids_vistos) == 1  # a segunda tentativa nem chegou a rodar o grafo
+
+
+@pytest.mark.parametrize("holdout", [IDS_HOLDOUT[:49], IDS_HOLDOUT[:49] + [IDS_HOLDOUT[0]]])
+def test_carregar_holdout_exige_50_ids_unicos(tmp_path: Path, holdout: list[str]) -> None:
+    split = _escrever_split(tmp_path / "split.json", IDS_DEV, holdout)
+    with pytest.raises(ValueError, match="holdout"):
+        carregar_holdout(split)
+
+
+def test_consulta_de_pedidos_traz_so_os_ids_pedidos() -> None:
+    conexao = duckdb.connect(":memory:")
+    conexao.execute(
+        "CREATE TABLE pedidos (id_pedido VARCHAR, canal VARCHAR, solicitante_id VARCHAR, "
+        "texto VARCHAR, data_envio TIMESTAMP)"
+    )
+    conexao.execute(
+        "CREATE TABLE gabarito_treino (id_pedido VARCHAR, acao VARCHAR, protocolo VARCHAR, "
+        "arquivo VARCHAR, motivo VARCHAR)"
+    )
+    for i in (*IDS_DEV[:3], *IDS_HOLDOUT[:3]):
+        conexao.execute("INSERT INTO pedidos VALUES (?, 'csv', 's', 't', '2023-08-16')", [i])
+        conexao.execute("INSERT INTO gabarito_treino VALUES (?, 'escalar', NULL, NULL, 'm')", [i])
+
+    lidos = modulo_avaliar._ler_pedidos_com_gabarito(conexao, IDS_HOLDOUT[:3])
+    assert [p.id_pedido for p, _ in lidos] == IDS_HOLDOUT[:3]
+    with pytest.raises(ValueError, match="sem pedido"):
+        modulo_avaliar._ler_pedidos_com_gabarito(conexao, [*IDS_DEV[:1], "X999"])

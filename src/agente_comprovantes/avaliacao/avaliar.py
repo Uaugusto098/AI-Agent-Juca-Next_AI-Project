@@ -1,9 +1,11 @@
-"""Motor de avaliação nos 150 pedidos de `dev` (Fase 6).
+"""Motor de avaliação: 150 pedidos de `dev` (Fase 6) e 50 de `holdout` (Fase 8).
 
-Trava de isolamento: só a chave `dev` de `avaliacao/split.json` é lida; o holdout nunca
-entra aqui. As funções de métrica são puras e trabalham sobre pares `(gabarito, estado)`;
-só `avaliar_dev` toca em banco e arquivos. Saídas: agregados em JSON e uma lista de erros
-com colunas estruturadas e sanitizadas (nunca texto de pedido nem conta bancária).
+Trava de isolamento: `avaliar_dev` lê só a chave `dev` de `avaliacao/split.json`;
+`avaliar_holdout` lê só a chave `holdout`, grava apenas métricas agregadas (sem lista de
+erros) e recusa rodar de novo sobre um resultado existente. As funções de métrica são
+puras e trabalham sobre pares `(gabarito, estado)`; só as funções `avaliar_*` tocam em banco
+e arquivos. Saídas: agregados em JSON e, no dev, uma lista de erros com colunas
+estruturadas e sanitizadas (nunca texto de pedido nem conta bancária).
 """
 
 import csv
@@ -32,8 +34,9 @@ from agente_comprovantes.dominio.politica import (
 from agente_comprovantes.resposta.mascaramento import sanitizar_identificador
 from agente_comprovantes.tratamento.normalizacao import sem_acento
 
-from .estudo_dev import carregar_dev
+from .estudo_dev import CAMINHO_SPLIT, carregar_dev
 
+TAMANHO_HOLDOUT = 50
 ACOES = ("enviar", "pedir_informacao", "escalar")
 CAUSAS = ("extracao", "busca", "permissao", "ordem_regras", "formato")
 COLUNAS_ERROS = (
@@ -257,6 +260,7 @@ def calcular_metricas(
     casos: Sequence[CasoAvaliado],
     tempo_total_s: float,
     fallback: Mapping[str, int] | None = None,
+    conjunto: str = "dev",
 ) -> dict[str, Any]:
     """`fallback` traz os contadores do provedor LLM; sem LLM todos ficam em 0."""
     pares = [c.par for c in casos]
@@ -264,7 +268,7 @@ def calcular_metricas(
     causas = causas_de_erro(pares)
     return {
         "gerado_em": datetime.now(UTC).isoformat(timespec="seconds"),
-        "conjunto": "dev",
+        "conjunto": conjunto,
         "n_pedidos": len(pares),
         "envios_indevidos": envios_indevidos(pares),
         "acuracia_geral": acuracia_geral(pares),
@@ -307,8 +311,18 @@ def linhas_de_erro(casos: Sequence[CasoAvaliado]) -> list[list[str]]:
     return linhas
 
 
-def _ler_dev(conexao: duckdb.DuckDBPyConnection, ids: list[str]) -> list[tuple[Pedido, Gabarito]]:
-    """Pedido e gabarito dos ids de dev, na ordem do split. Só `id_pedido IN (dev)`."""
+def carregar_holdout(caminho: Path = CAMINHO_SPLIT) -> list[str]:
+    """Lê só `holdout`; a chave `dev` nunca é tocada aqui."""
+    holdout = [str(i) for i in json.loads(caminho.read_text(encoding="utf-8"))["holdout"]]
+    if len(holdout) != TAMANHO_HOLDOUT or len(set(holdout)) != TAMANHO_HOLDOUT:
+        raise ValueError(f"holdout deve ter {TAMANHO_HOLDOUT} ids únicos")
+    return holdout
+
+
+def _ler_pedidos_com_gabarito(
+    conexao: duckdb.DuckDBPyConnection, ids: list[str]
+) -> list[tuple[Pedido, Gabarito]]:
+    """Pedido e gabarito dos `ids`, na ordem recebida. Só `id_pedido IN (ids)`."""
     marcas = ", ".join("?" for _ in ids)
     linhas = conexao.execute(
         "SELECT p.id_pedido, p.canal, p.solicitante_id, p.texto, p.data_envio, "
@@ -326,8 +340,36 @@ def _ler_dev(conexao: duckdb.DuckDBPyConnection, ids: list[str]) -> list[tuple[P
     }
     faltando = [i for i in ids if i not in por_id]
     if faltando:
-        raise ValueError(f"{len(faltando)} pedido(s) de dev sem pedido ou gabarito no banco")
+        raise ValueError(f"{len(faltando)} pedido(s) sem pedido ou gabarito no banco")
     return [por_id[i] for i in ids]
+
+
+def _rodar_conjunto(
+    conexao: duckdb.DuckDBPyConnection,
+    ids: list[str],
+    conjunto: str,
+    llm: LLMMontado | None,
+) -> tuple[list[CasoAvaliado], dict[str, Any]]:
+    """Roda os `ids` no grafo e devolve os casos avaliados e as métricas agregadas."""
+    grafo = montar_grafo_duckdb(conexao, com_auditoria=False, llm=llm)
+    casos: list[CasoAvaliado] = []
+    inicio = time.perf_counter()
+    for pedido, gabarito in _ler_pedidos_com_gabarito(conexao, ids):
+        t0 = time.perf_counter()
+        estado = grafo.executar(pedido)
+        casos.append(CasoAvaliado(gabarito, estado, (time.perf_counter() - t0) * 1000))
+    metricas = calcular_metricas(
+        casos,
+        time.perf_counter() - inicio,
+        llm.contadores() if llm is not None else None,
+        conjunto=conjunto,
+    )
+    return casos, metricas
+
+
+def _gravar_metricas(metricas: dict[str, Any], saida: Path) -> None:
+    saida.parent.mkdir(parents=True, exist_ok=True)
+    saida.write_text(json.dumps(metricas, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def avaliar_dev(
@@ -342,25 +384,32 @@ def avaliar_dev(
 
     `llm` (opcional) liga o fallback; os contadores dele entram em `fallback_llm`.
     """
-    ids = carregar_dev(caminho_split)
-    grafo = montar_grafo_duckdb(conexao, com_auditoria=False, llm=llm)
-    casos: list[CasoAvaliado] = []
-    inicio = time.perf_counter()
-    for pedido, gabarito in _ler_dev(conexao, ids):
-        t0 = time.perf_counter()
-        estado = grafo.executar(pedido)
-        casos.append(CasoAvaliado(gabarito, estado, (time.perf_counter() - t0) * 1000))
-    metricas = calcular_metricas(
-        casos, time.perf_counter() - inicio, llm.contadores() if llm is not None else None
-    )
-
-    saida_metricas.parent.mkdir(parents=True, exist_ok=True)
-    saida_metricas.write_text(
-        json.dumps(metricas, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    casos, metricas = _rodar_conjunto(conexao, carregar_dev(caminho_split), "dev", llm)
+    _gravar_metricas(metricas, saida_metricas)
     saida_erros.parent.mkdir(parents=True, exist_ok=True)
     with saida_erros.open("w", encoding="utf-8", newline="") as arquivo:
         escritor = csv.writer(arquivo)
         escritor.writerow(COLUNAS_ERROS)
         escritor.writerows(linhas_de_erro(casos))
+    return metricas
+
+
+def avaliar_holdout(
+    conexao: duckdb.DuckDBPyConnection,
+    caminho_split: Path,
+    saida_metricas: Path,
+    *,
+    llm: LLMMontado | None = None,
+) -> dict[str, Any]:
+    """Roda os 50 de holdout **uma única vez** e grava só as métricas agregadas.
+
+    Sem lista de erros: nenhum texto ou id do holdout sai daqui. Se `saida_metricas` já
+    existe, a medição já foi feita e a função recusa repetir (a gravação só ocorre no fim,
+    então uma falha no meio da execução não consome a tentativa).
+    """
+    if saida_metricas.exists():
+        raise FileExistsError(f"{saida_metricas} já existe: o holdout só é medido uma vez (Fase 8)")
+    ids = carregar_holdout(caminho_split)
+    _, metricas = _rodar_conjunto(conexao, ids, "holdout", llm)
+    _gravar_metricas(metricas, saida_metricas)
     return metricas

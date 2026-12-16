@@ -13,7 +13,7 @@ import typer
 
 from .agente.grafo import formatar_rastro, houve_vazamento
 from .auditoria import configurar_logging
-from .avaliacao.avaliar import avaliar_dev
+from .avaliacao.avaliar import avaliar_dev, avaliar_holdout
 from .config import Configuracao
 from .container import montar_grafo_duckdb, montar_provedor_llm
 from .dominio.modelos import Pedido
@@ -22,6 +22,8 @@ from .tratamento.carga import carregar as executar_carga
 CAMINHO_SPLIT = Path("avaliacao/split.json")
 CAMINHO_METRICAS = Path("resultados/metricas_treino.json")
 CAMINHO_ERROS = Path("resultados/erros_dev.csv")
+CAMINHO_METRICAS_HOLDOUT = Path("resultados/metricas_holdout.json")
+TETO_CHAMADAS_HOLDOUT = 10
 
 # sem variáveis locais no traceback: elas conteriam dados da base
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
@@ -139,6 +141,44 @@ def avaliar(
                 metricas = avaliar_dev(
                     conexao, split or CAMINHO_SPLIT, saida_metricas, saida_erros, llm=llm
                 )
+    typer.echo(json.dumps(metricas, ensure_ascii=False, indent=2))
+    if metricas["envios_indevidos"]:
+        raise typer.Exit(code=1)
+
+
+@app.command("avaliar-holdout")
+def avaliar_holdout_cmd(
+    base: Annotated[Path | None, typer.Option(help="Arquivo DuckDB da carga.")] = None,
+    split: Annotated[Path | None, typer.Option(help="split.json (só a chave `holdout`).")] = None,
+    saida_metricas: Annotated[Path, typer.Option(help="JSON de métricas agregadas.")] = (
+        CAMINHO_METRICAS_HOLDOUT
+    ),
+    com_llm: Annotated[
+        bool,
+        typer.Option(
+            "--com-llm/--sem-llm",
+            help="Liga o fallback LLM (pode custar; teto de 10 chamadas nesta etapa).",
+        ),
+    ] = False,
+) -> None:
+    """Avalia o agente nos 50 pedidos de holdout, UMA ÚNICA VEZ. Imprime só agregados."""
+    configuracao = Configuracao()
+    base = base or configuracao.caminho_duckdb_base
+    with duckdb.connect(str(base), read_only=True) as conexao:
+        if not com_llm:
+            metricas = avaliar_holdout(conexao, split or CAMINHO_SPLIT, saida_metricas)
+        else:
+            teto = min(configuracao.llm_max_chamadas, TETO_CHAMADAS_HOLDOUT)
+            limitada = configuracao.model_copy(update={"llm_max_chamadas": teto})
+            limitada.caminho_cache_llm.parent.mkdir(parents=True, exist_ok=True)
+            with duckdb.connect(str(limitada.caminho_cache_llm)) as conexao_cache:
+                llm = montar_provedor_llm(conexao_cache, configuracao=limitada)
+                typer.echo(
+                    f"LLM ligado: modelo {limitada.llm_modelo} em "
+                    f"{urlparse(limitada.llm_base_url).hostname}, teto de {teto} chamadas.",
+                    err=True,
+                )
+                metricas = avaliar_holdout(conexao, split or CAMINHO_SPLIT, saida_metricas, llm=llm)
     typer.echo(json.dumps(metricas, ensure_ascii=False, indent=2))
     if metricas["envios_indevidos"]:
         raise typer.Exit(code=1)
