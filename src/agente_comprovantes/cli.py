@@ -256,3 +256,21 @@ def prever(
     _avisar_falhas(int(metricas["falhas"]))
     if not metricas["validacao_csv"]["ok"] or metricas["violacoes_integridade"]["total"]:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def servir(
+    host: Annotated[str, typer.Option(help="Interface de rede (0.0.0.0 para os tablets).")] = (
+        "0.0.0.0"  # noqa: S104
+    ),
+    port: Annotated[int, typer.Option(help="Porta HTTP/WebSocket.")] = 8000,
+    com_llm: Annotated[
+        bool, typer.Option("--com-llm/--sem-llm", help="Liga o fallback LLM (respeita o teto).")
+    ] = False,
+) -> None:
+    """Sobe a API FastAPI + WebSocket sobre a base carregada (um único processo escritor)."""
+    import uvicorn
+
+    from .api.app import criar_app
+
+    uvicorn.run(criar_app(com_llm=com_llm), host=host, port=port)
