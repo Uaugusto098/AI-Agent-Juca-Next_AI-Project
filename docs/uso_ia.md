@@ -1,6 +1,6 @@
 # Registro do Uso de IA (`docs/uso_ia.md`)
 
-Documentação transparente das ferramentas de IA utilizadas no desenvolvimento do **Agente de Comprovantes (OLX)**, da metodologia de governança, dos principais prompts e das sugestões aceitas ou rejeitadas com justificativa técnica (atualizado até a **validação única no holdout — Fase 8A**).
+Documentação transparente das ferramentas de IA utilizadas no desenvolvimento do **Agente de Comprovantes (OLX)**, da metodologia de governança, dos principais prompts e das sugestões aceitas ou rejeitadas com justificativa técnica (atualizado até o **fechamento oficial da Fase 8 — Holdout e `predicoes.csv`**).
 
 ---
 
@@ -48,7 +48,7 @@ O projeto adotou uma arquitetura de desenvolvimento com **separação de papéis
 | **Fase 5** | Processador `structlog` mascarando textos/logs e poupando `id_pedido`, `protocolo` e `arquivo`; `RepositorioDuckDB` retornando vazio sem critério | Evita vazamento bancário em logs sem corromper identificadores de rastreio nem despejar a visão `pagamentos` inteira. |
 | **Fase 6** | **Cache do catálogo de fornecedores em `extrair.py`** | Reduziu o tempo de `uv run agente avaliar` (150 `dev`) de **`70,9 s` para `17 s`** (~`4,1x` mais rápido) mantendo métricas idênticas (`0` envios indevidos, `94,67%` de acurácia). |
 | **Fase 7C** | **Fallback LLM (`gemini-3.5-flash-lite` + `extracao_v1`) com `LLM_MAX_CHAMADAS=15` e `cache_llm.duckdb`** | Elevou a acurácia em `dev` de **`94,67%` para `98,00%` (`+3,33 p.p.`)** com **`0` envios indevidos**, acionando LLM em apenas `4,67%` (`7/150`) dos pedidos e comprovando `7/7` `cache_hits` na Rodada 2 (`38,6 s → 18,7 s`). |
-| **Fase 8A** | **Validação única no holdout (`50` pedidos) com trava `FileExistsError`, sem `erros_holdout.csv` e teto de `10` chamadas** | Comprovou generalização sem *data leakage*: **`92,00%` (`46/50`)**, **`0` envios indevidos** (precisão `1,00` em `enviar` e `escalar`), `94,0%` resolvidos sem LLM (`3/50`) e todos os `4` erros no lado seguro (`pedir_informacao`). |
+| **Fase 8** | **Observabilidade de `falhas`/`modelo`, diagnóstico sintético, arquivamento de `metricas_holdout_sem_llm.json` e regeneração oficial da 8A + 8B no endpoint OpenAI-compatível** | Corrigiu erro de infraestrutura (`HTTP 404`) sem alterar regras/prompts/limiares, elevando o holdout de `92,00%` para **`98,00%`** (`0` overfitting vs. `dev`) e gerando `resultados/predicoes.csv` (`7.800` linhas, `0` violações, `96,60%` sem LLM). |
 
 ### 4.2. Sugestões Rejeitadas (e por quê)
 
@@ -62,21 +62,21 @@ O projeto adotou uma arquitetura de desenvolvimento com **separação de papéis
 | **Fase 5A** | Aplicar sanitização de texto livre em `arquivo` e `id_pedido` | Corromperia nomes de arquivo com datas embutidas (`comprovantes_20250315.xml`). |
 | **Fase 6** | **Relaxar o corte do fuzzy (`88`) ou criar regras por molde de frase para os `8` erros de extração** | **Decisão preventiva contra regressões:** baixar o corte fuzzy ou criar regex por molde de frase para `8` casos (`6` fornecedores fora do cadastro + `2` grafias erradas) aumenta risco de falso positivo nos `8.000` pedidos e dificulta manutenção futura. Mantido o corte `88` intacto, direcionando esses `8` casos para o **fallback LLM (Fase 7)** e **aliases aprendidos (Fase 10)**. |
 | **Fase 7C** | **`gemini-2.5-flash-lite` e alterar prompt antes de medir `extracao_v1` limpo** | `gemini-2.5-flash-lite` retornou `404` (indisponível para novos usuários, sem custo); manter `extracao_v1` intacto permitiu medir o ganho real limpo antes de qualquer ajuste fino. |
+| **Fase 8** | **Adaptar `ProvedorAPI` para o endpoint `/interactions`** | Fora do escopo; o endpoint OpenAI-compatível (`.../v1beta/openai/chat/completions`) resolveu o `HTTP 404` sem reescrever o adaptador. |
 
 ---
 
-## 5. Evolução Verificada: Dev (`150`) vs. Holdout (`50`)
+## 5. Resultados Oficiais Verificados: Dev (`150`), Holdout (`50`) e `predicoes.csv` (`7.800`)
 
-| Métrica | Fase 6 (`dev`, `--sem-llm`) | Fase 7C (`dev`, `--com-llm` R1 / R2 Cache) | Fase 8A (`holdout`, `50` cegos) |
-| :--- | :--- | :--- | :--- |
-| **Envios indevidos** | `0` | **`0`** | **`0`** |
-| **Precisão em `enviar` / `escalar`** | `1,00` / `1,00` | `1,00` / `1,00` | **`1,00` / `1,00`** |
-| **Acurácia geral** | `94,67%` (`142/150`) | **`98,00%`** (`147/150`) | **`92,00%`** (`46/50`) |
-| **`%` resolvidos sem LLM** | `100%` | `95,33%` (`7/150` chamadas; `7/7` hits na R2) | **`94,00%`** (`3/50` chamadas) |
-| **Erros restantes** | `8` (`extracao`) | `3` (`2` `extracao`, `1` `busca`) | `4` (`1` `enviar→pedir_info`, `3` `escalar→pedir_info`) |
-| **Tempo total** | `17,2 s` | `38,6 s` (R1) / `18,7 s` (R2) | Execução única travada (`FileExistsError`) |
+| Métrica | Fase 6 (`dev`, `--sem-llm`) | Fase 7C (`dev`, `--com-llm`) | Fase 8A (`holdout`, `404` arquivado) | Fase 8A (`holdout`, oficial) | Fase 8B (`predicoes.csv`, `7.800`) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Envios indevidos / Integridade** | `0` / `0` viol. | **`0`** / `0` viol. | `0` / `0` viol. | **`0`** / `0` viol. | `0` viol. (`0` dup. / `0` IDs gabarito) |
+| **Acurácia geral** | `94,67%` | **`98,00%`** | `92,00%` | **`98,00%`** (`49/50`) | — *(dist.: `48,36%` / `26,17%` / `25,47%`)* |
+| **Protocolo / arquivo em `enviar`** | `97,33%` | `97,33%` | `96,00%` | **`96,00%`** | Cabeçalho idêntico ao treino |
+| **`%` resolvidos sem LLM** | `100%` | `95,33%` (`7` ch.) | `94,00%` (`3` ch.) | **`94,00%`** (`3` ch., `0` falhas) | **`96,60%`** (`265` ch., `1` falha) |
+| **Tokens (entrada / saída)** | `0 / 0` | `5.642 / 281` | `0 / 0` (`404`) | **`2.442 / 122`** | **`214.185 / 10.673`** (`1.488 s`) |
 
-- **Análise `Dev` vs. `Holdout`:** a diferença de `6,00 p.p.` reflete o tamanho da amostra (`1` erro em `50` vale `2,00 p.p.`), mantendo o mesmo padrão estrutural (`~94–95%` determinístico, `0` envios indevidos e `100%` dos erros no lado seguro `pedir_informacao`).
-- **Consumo e observação para `docs/custo.md`:** média empírica medida em `dev` de **`806` tokens de entrada** e **`40` de saída** por chamada (`gemini-3.5-flash-lite`, `extracao_v1`), com taxa de acionamento entre `4,67%` (`dev`) e `6,0%` (`holdout`). Nas `3` chamadas do holdout o contador registrou `0 / 0` tokens — ponto registrado para inspeção somente em código (`provedor_api.py` / `avaliar.py`, **sem rerodar o holdout**) antes de consolidar `docs/custo.md`.
+- **Zero *overfitting* e transparência:** a acurácia no holdout oficial (**`98,00%`**) igualou exatamente o `dev` (**`98,00%`**), com `0` envios indevidos e `0` alterações em regras, prompts ou limiares entre as rodadas. O resultado degradado por `HTTP 404` permanece arquivado em `resultados/metricas_holdout_sem_llm.json`.
+- **Resiliência em produção simulada (`7.800` pedidos):** `96,60%` resolvidos determinísticamente a custo zero de LLM; a única falha pontual em `265` chamadas degradou de forma segura apenas aquele pedido para o caminho determinístico.
 
-> *Nota: os números finais de `resultados/predicoes.csv` (7.800 pedidos — Etapa 8B) e o fechamento de `docs/custo.md` serão incorporados na sequência.*
+> *Nota: os números reais de tokens (`214.185` entrada / `10.673` saída em `265` chamadas) alimentam diretamente a projeção financeira final em `docs/custo.md`.*

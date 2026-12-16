@@ -18,7 +18,7 @@ Registro cronológico e técnico, organizado por fase, dos prompts enviados, rev
 | **Fase 5 (5A + 5B + 5C)** | Mascaramento, templates, auditoria, `RepositorioDuckDB`, 7 nós e grafo completo | Concluída | 15/12 `18:07` – `18:44` | `341` testes, amostra real `10` de `dev` (`0` vazamentos, `10` linhas em `auditoria`) |
 | **Fase 6 (6A + Otimização)** | Motor de avaliação nos `150` de `dev`, baseline Rodada 0 e cache do catálogo | Concluída | 15/12 `19:07` – `19:24` | `0` envios indevidos, acurácia `94,67%` (`142/150`), `100%` sem LLM, `70,9 s → 17 s` |
 | **Fase 7 (7C — 1º Teste LLM)** | Fallback LLM (`gemini-3.5-flash-lite`, `extracao_v1`) + prova de cache em `150` de `dev` | Concluída | 15/12 `20:40` | **`98,00%`** (`+3,33 p.p.`), `0` envios indevidos, `95,33%` sem LLM (`7` chamadas), `7/7` cache hits |
-| **Fase 8 (8A — Holdout)** | Validação única no holdout cego (`50` pedidos) | Concluída (8A) | 15/12 `21:04` | **`92,00%`** (`46/50`), **`0`** envios indevidos (`P=1,00` em `enviar`/`escalar`), `94,0%` sem LLM (`3/50`) |
+| **Fase 8 (8A + 8B — Oficial)** | Validação oficial no holdout (`50`) e geração de `resultados/predicoes.csv` (`7.800`) | Concluída | 15/12 `21:04` – `23:38` | Holdout **`98,00%`** (`0` overfitting vs. `dev`), **`0`** envios indevidos; `predicoes.csv` `7.800` linhas (`96,60%` sem LLM, `0` violações) |
 
 ---
 
@@ -200,17 +200,18 @@ Registro cronológico e técnico, organizado por fase, dos prompts enviados, rev
 
 ---
 
-## Fase 8 — Validação Final no Holdout (`50` pedidos) *(Etapa 8A concluída)*
+## Fase 8 — Validação Oficial no Holdout (`50`) e `resultados/predicoes.csv` (`7.800`)
 
-**Objetivo técnico:** executar a medição única no conjunto cego de `50` pedidos (`avaliar_holdout`), sem gerar `erros_holdout.csv` e sem reajustar regras/prompts após a leitura, comprovando generalização e zero *data leakage*.
+**Objetivo técnico:** validar a generalização no holdout cego (`50` pedidos) sem *data leakage* e gerar o entregável oficial `resultados/predicoes.csv` (`7.800` pedidos sem gabarito) com integridade total.
 
 ### Registro de Prompts e Respostas
 
 | Data | Hora Prompt | Hora Resposta | Fluxo | Pedido / Foco | Resultado e Decisão Técnica |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| 15/12 | `21:04:13` | `21:04:13` | Registro de validação (Etapa 8A — Holdout) | Consolidar comparação `Dev (150)` vs. `Holdout (50)` e registrar pendência de contador de tokens para `docs/custo.md` | **Holdout validado com `0` envios indevidos** e **`92,00%` (`46/50`)** de acurácia (`-6,00 p.p.` vs. `dev`, explicados pelo peso de `2,00 p.p.` por pedido em `n=50`). Todos os `4` erros caíram no lado seguro (`pedir_informacao`). Travas mantidas (`FileExistsError` em `avaliar_holdout`, sem `erros_holdout.csv`, teto de `10` chamadas). |
+| 15/12 | `21:04:13` | `21:04:13` | Validação inicial (8A — degradada por `404`) | Consolidar primeira execução no holdout (`92,00%`, `0` envios indevidos) e investigar contador `0 / 0` de tokens | Identificada anomalia de `0 / 0` tokens nas `3` chamadas do holdout, levando ao diagnóstico do endpoint antes de fechar `docs/custo.md`. |
+| 15/12 | `23:38:05` | `23:38:05` | Fechamento oficial (Etapas 8A + 8B) | Corrigir URL para endpoint OpenAI-compatível (`.../v1beta/openai/chat/completions`), arquivar rodada degradada (`metricas_holdout_sem_llm.json`) e executar 8A e 8B oficiais | **Holdout oficial: `98,00%` (`49/50`, `0,00 p.p.` vs. `dev`), `0` envios indevidos, `0` falhas (`2.442 / 122` tokens).** **`predicoes.csv` oficial: `7.800` linhas, `0` duplicados, `0` IDs do gabarito, `0` violações, `96,60%` sem LLM (`265` chamadas, `1` falha pontual degradada com segurança, `214.185 / 10.673` tokens, `1.488 s`).** Nenhuma regra, prompt ou limiar foi alterado. |
 
-### Pontos Técnicos Consolidados (Etapa 8A)
-- **Compliance mantido em conjunto cego:** precisão `1,00` em `enviar` e `1,00` em `escalar` tanto em `dev` quanto no `holdout` (`0` envios indevidos). Os `4` erros do holdout (`1` `enviar → pedir_informacao`, `3` `escalar → pedir_informacao`) foram todos conservadores na extração.
-- **Consistência de cascata:** **`94,0%`** resolvidos sem LLM no holdout (`3/50 = 6,0%` no fallback), alinhado aos `95,33%` (`7/150 = 4,67%`) de `dev`.
-- **Detalhe técnico para `docs/custo.md`:** `tokens_entrada` / `tokens_saida` registraram `0 / 0` nas `3` chamadas do holdout — inspecionar apenas o código (`provedor_api.py` / `avaliar.py`, **sem rerodar o holdout**) e usar a média empírica de `dev` (`~806` entrada / `~40` saída) + taxa real de acionamento para projeção transparente.
+### Pontos Técnicos Consolidados (Fase 8 Concluída)
+- **Transparência metodológica:** a 1ª execução da 8A degradou por `HTTP 404` de endpoint (arquivada em `resultados/metricas_holdout_sem_llm.json`). Após correção exclusiva de infraestrutura (URL OpenAI-compatível, sem tocar em regras/prompts/limiares) e diagnóstico sintético (`818 / 54` tokens, `0` falhas), a 8A atingiu **`98,00%`** (`24/25` `enviar`, `12/12` `pedir_informacao`, `13/13` `escalar`, `96%` protocolo/arquivo em `enviar`, `94%` sem LLM) — **zero sinal de overfitting** frente aos `98,00%` de `dev`.
+- **Auditoria de `resultados/predicoes.csv` (`metricas_previsao.json`):** `7.800` linhas, cabeçalho idêntico ao treino, `0` duplicados, `0` IDs do gabarito e `0` violações de integridade. Distribuição (`48,36%` `enviar` / `26,17%` `pedir_informacao` / `25,47%` `escalar`) alinhada ao `dev` (`50,0% / 25,3% / 24,7%`) e ao `holdout`.
+- **Resiliência em lote:** `1` falha pontual em `265` chamadas degradou apenas aquele pedido para o caminho determinístico (impacto máximo de `1/7.800`), sem derrubar o lote.
