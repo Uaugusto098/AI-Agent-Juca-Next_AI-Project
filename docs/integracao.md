@@ -10,16 +10,19 @@ A API FastAPI expõe todo o fluxo de atendimento (Departamento e Financeiro) sem
 
 ### Subindo o servidor e checando saúde
 
+> [!WARNING]
+> **Aviso de Segurança Operacional:** a API/interface atual não possui autenticação corporativa (SSO/OAuth/RBAC) nem TLS nativo. Em desenvolvimento e avaliação local, vincule o servidor a `127.0.0.1` com `AMBIENTE=sandbox`. Não exponha `--host 0.0.0.0` em rede corporativa/aberta nem aponte para dados financeiros reais (`AMBIENTE=producao`) sem camada de autenticação, RBAC e TLS na frente (ver [`docs/evolucao/roadmap_e_producao.md`](./evolucao/roadmap_e_producao.md)).
+
 ```bash
-# Padrão seguro: AMBIENTE=sandbox (usa dados/processados/sandbox.duckdb)
-uv run agente servir --host 0.0.0.0 --port 8000
+# Padrão seguro local: AMBIENTE=sandbox (dados/processados/sandbox.duckdb) restrito a localhost
+uv run agente servir --host 127.0.0.1 --port 8000
 
 # Opcional: ativa fallback LLM e copiloto lazy de rascunho
-uv run agente servir --host 0.0.0.0 --port 8000 --com-llm
+uv run agente servir --host 127.0.0.1 --port 8000 --com-llm
 ```
 
-- **Healthcheck:** `GET /saude` → `{"status": "ok", "ambiente": "sandbox", "com_llm": false}`
-- **Documentação interativa (OpenAPI/Swagger):** `http://localhost:8000/docs`
+- **Healthcheck:** `GET /saude` -> `{"status": "ok", "ambiente": "sandbox", "com_llm": false}`
+- **Documentação interativa (OpenAPI/Swagger):** `http://127.0.0.1:8000/docs`
 
 ### Fluxo do Solicitante (Departamento)
 
