@@ -288,13 +288,13 @@ Cada skill em `.agent/skills/` foi desenhada no Antigravity a partir das **fases
 | Assinatura | Valor | Papel principal | Consumo real observado de cota |
 | :--- | :--- | :--- | :--- |
 | **Claude Pro** *(adquirida para o projeto)* | R$ 110,00 | Criação do manual (chat) e implementação pesada via Claude Code (`Sonnet 5.5`). | **`34%` consumidos** da cota semanal (`0%` na nova janela de 5 h; `Cache hit 95%` na última sessão). *Ver observação abaixo.* |
-| **Gemini Pro (plano estudantil)** *(já existente há ~1 ano)* | R$ 10,00/mês | Antigravity (ferramenta mais usada: 5 chats, validações e docs) + Gemini Chat (Auto/Pro). | **`34%` restantes (`66%` consumidos)** da cota semanal (`83%` restantes / `17%` consumidos na janela de 5 h). |
+| **Gemini Pro (plano estudantil)** *(já existente há ~1 ano)* | R$ 10,00/mês | Antigravity (ferramenta mais usada: 5 chats, validações e docs) + Gemini Chat (Auto/Pro). | **`21%` restantes (`79%` consumidos)** da cota semanal (`94%` restantes / `6%` consumidos na janela de 5 h). |
 
 > **Observação sobre o consumo do Claude Pro (`34%`):** esse percentual era para estar **bem abaixo** (o núcleo inteiro do agente, API, sandbox e frontend básico consumiram cerca de `20%–25%` da cota semanal). O aumento até `34%` ocorreu porque decidi desenvolver uma versão mais elaborada do frontend com a **identidade visual do Juca**; essa alteração **quebrou o código**, então voltei atrás (*rollback*) e mantive o **frontend básico funcional** para preservar a estabilidade da entrega.
 
 #### Evidências de consumo de cota (prints oficiais)
 
-| Claude Code (`Claude Pro` — `34%` semanal) | Antigravity (`Gemini Models` — `34%` restantes / `66%` consumidos) |
+| Claude Code (`Claude Pro` — `34%` semanal) | Antigravity (`Gemini Models` — `21%` restantes / `79%` consumidos) |
 | :---: | :---: |
 | ![Uso Claude Pro](./img/uso_claude_pro.png) | ![Uso Antigravity Gemini](./img/uso_antigravity_gemini.png) |
 

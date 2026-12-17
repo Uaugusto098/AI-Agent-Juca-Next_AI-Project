@@ -70,3 +70,28 @@ Como o valor faturado depende da tabela vigente do plano contratado para o model
    - `LLM_TIMEOUT_S=20.0`, degradação automática após falha de rede/JSON (tratada em `validacao.py` para limitar a no máximo **2 requisições HTTP por pedido**, em vez de até 4) e encerramento determinístico de cortesias (`eh_cortesia` em `sessao.py`, **0 tokens** para *"obrigado"* / *"valeu"*).
 5. **Apoio ao Financeiro sob demanda (*lazy*) e avaliação offline isolada:** a geração opcional de rascunhos no painel (`POST /financeiro/escalados/{id}/sugerir-rascunho`, `rascunho_financeiro_v1.md`) roda apenas sob clique explícito do analista com orçamento próprio (`OrcamentoRascunho`) e fallback para template determinístico; qualquer uso futuro de `LLM-as-a-Judge` atua estritamente **offline** sobre amostras de auditoria, nunca no fluxo de decisão nem no custo por pedido em produção.
 6. **Testes e demonstração com custo zero por padrão:** o sandbox (`AMBIENTE=sandbox`, portes `pequena`/`media`/`grande`), o modo interativo (`uv run agente testar-individual`) e a suíte automatizada (`725` testes em `27` arquivos) executam **sem LLM por padrão** (`USD 0,00`), usando provedores falsos offline nos testes.
+
+---
+
+## 5. Evidência do Painel da API Gemini (Auditoria de Uso)
+
+Para comprovar a integridade dos números reportados neste documento, as capturas abaixo registram o consumo real acumulado no painel oficial da API Gemini (projeto `JucaAgent` / chave `JucaKey`, **Nível gratuito**, janela de 28 dias, modelo `Gemini 3.5 Flash Lite`):
+
+- **Total de solicitações na API:** `298` (`275` das rodadas oficiais dos 8.000 pedidos + chamadas pontuais de diagnóstico de endpoint e testes).
+- **Total de tokens de entrada:** `233.373` (contra `222.269` contabilizados nas 3 rodadas oficiais; diferença composta pelas chamadas de diagnóstico/testes).
+- **Total de tokens de saída:** `11.638` (contra `11.076` nas 3 rodadas oficiais).
+- **Erros registrados na API:** `404 NotFound` (tentativas iniciais antes da correção do modelo/URL do endpoint) e `503 ServiceUnavailable` (a única falha transitória durante o lote de 7.800 predições, degradada com segurança para o fluxo determinístico).
+
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="./img/gemini_api_totais.png" width="100%" alt="Painel Gemini API — totais de tokens de entrada, saída e solicitações" />
+    </td>
+    <td width="33%" align="center">
+      <img src="./img/gemini_api_erros_sucesso.png" width="100%" alt="Painel Gemini API — solicitações, taxa de sucesso e erros 404/503" />
+    </td>
+    <td width="33%" align="center">
+      <img src="./img/gemini_api_por_modelo.png" width="100%" alt="Painel Gemini API — consumo por modelo Gemini 3.5 Flash Lite" />
+    </td>
+  </tr>
+</table>
