@@ -454,6 +454,20 @@ body[data-pagina="departamento"] .topo { padding: 8px 16px; }
   border-radius: var(--raio-pequeno);
   font-weight: 600;
 }
+.nota-info {
+  padding: 10px 12px;
+  background: #fbf4e3;
+  color: #8a6a1f;
+  border: 1px solid #e6d3a3;
+  border-left: 4px solid #c9973f;
+  border-radius: var(--raio-pequeno);
+  font-size: 0.9rem;
+}
+.nota-info[hidden] { display: none; }
+.candidatos { margin: 0; padding-left: 20px; font-size: 0.92rem; }
+.candidatos:empty { display: none; }
+.chip:disabled { opacity: 0.55; cursor: not-allowed; }
+.chip:disabled:hover { background: var(--superficie); color: var(--marca); }
 .resolucao {
   display: flex;
   flex-direction: column;

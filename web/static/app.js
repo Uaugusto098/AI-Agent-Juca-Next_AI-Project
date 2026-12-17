@@ -69,7 +69,7 @@
   function semAcento(texto) {
     return String(texto || "")
       .normalize("NFD")
-      .replace(/[̀-ͯ]/g, "");
+      .replace(/[\u0300-\u036f]/g, "");
   }
 
   function abrirWS(aoEvento, aoEstado) {
@@ -169,6 +169,8 @@
     "localizar_e_enviar": "Localizar o pagamento e enviar",
   };
 
+  const ORIGENS = { "llm": "LLM", "template": "Template" };
+
   const STATUS = {
     "nova": "Nova",
     "aguardando": "Aguardando você",
@@ -180,16 +182,14 @@
     return Object.prototype.hasOwnProperty.call(tabela, codigo) ? tabela[codigo] : padrao;
   }
 
+  // Só códigos de regra entram aqui; nós do grafo são traduzidos apenas nos campos estruturados.
   // Troca qualquer código conhecido por rótulo legível; o que sobrar de regra_* vira texto genérico.
   function humanizar(texto) {
     let t = String(texto === null || texto === undefined ? "" : texto);
     Object.keys(REGRAS).forEach(function (codigo) {
-      t = t.split(codigo).join(REGRAS[codigo]);
+      t = t.replace(new RegExp("\\b" + codigo + "\\b", "g"), REGRAS[codigo]);
     });
     t = t.replace(/regra_\w+/g, "regra da política");
-    Object.keys(NOS).forEach(function (codigo) {
-      t = t.replace(new RegExp("\\b" + codigo + "\\b", "g"), NOS[codigo]);
-    });
     t = t.replace(/\b(pedir_informacao|escalar|enviar)\s*\(([^)]*)\)/g, function (m, acao, motivo) {
       return traduzir(ACOES, acao, "Decisão") + " — " + motivo;
     });
@@ -256,7 +256,15 @@
           const rotulo = dataBR(op.data) + " · " + brl(op.valor);
           const chip = el("button", { classe: "chip", texto: rotulo, attrs: { type: "button" } });
           chip.addEventListener("click", function () {
-            escolher(op.indice);
+            const grupo = Array.prototype.slice.call(areaOpcoes.querySelectorAll(".chip"));
+            grupo.forEach(function (c) {
+              c.disabled = true;
+            });
+            escolher(op.indice).finally(function () {
+              grupo.forEach(function (c) {
+                c.disabled = false;
+              });
+            });
           });
           areaOpcoes.appendChild(chip);
         });
@@ -284,8 +292,8 @@
 
     function escolher(indice) {
       const ativa = conversaAtiva();
-      if (!ativa) return;
-      executar(function () {
+      if (!ativa) return Promise.resolve();
+      return executar(function () {
         return api("/conversas/" + encodeURIComponent(ativa.id_conversa) + "/escolher", {
           metodo: "POST",
           corpo: { indice: indice, solicitante_id: solicitanteId() },
@@ -665,6 +673,9 @@
       let protocolo = null;
       let alias = null;
       let enviarRadio = null;
+      let rotuloProtocolo = null;
+      let rotuloAlias = null;
+      let botaoAlias = null;
       // Espelha a trava do backend: sem permissão, a opção "enviar" nem existe na tela.
       if (item.pode_enviar === true) {
         const enviarAttrs = { type: "radio", name: "acao", value: "enviar" };
@@ -676,9 +687,22 @@
         alias = el("input", { attrs: { type: "text", name: "alias_aprendido" } });
       }
       form.appendChild(acoes);
+      const listaCandidatos = el("ul", { classe: "candidatos" });
+      const notaAlias = el("div", { classe: "nota-info" });
+      notaAlias.hidden = true;
       if (protocolo && alias) {
-        form.appendChild(el("label", { texto: "Protocolo (para enviar)" }, [protocolo]));
-        form.appendChild(el("label", { texto: "Apelido a aprender (opcional)" }, [alias]));
+        rotuloProtocolo = el("label", { texto: "Protocolo (para enviar)" }, [protocolo]);
+        rotuloAlias = el("label", { texto: "Apelido a aprender (opcional)" }, [alias]);
+        botaoAlias = el("button", {
+          classe: "botao secundario pequeno",
+          texto: "Sugerir apelido",
+          attrs: { type: "button" },
+        });
+        form.appendChild(rotuloProtocolo);
+        form.appendChild(rotuloAlias);
+        form.appendChild(botaoAlias);
+        form.appendChild(listaCandidatos);
+        form.appendChild(notaAlias);
       } else {
         form.appendChild(
           el("div", { classe: "aviso", texto: "Sem permissão: este caso só pode ser encerrado." })
@@ -700,20 +724,98 @@
         if (!mensagemIntacta) return;
         mensagem.value = enviarRadio && enviarRadio.checked ? "" : rascunho;
       }
-      ajustarMensagem();
-      encerrar.addEventListener("change", ajustarMensagem);
-      if (enviarRadio) enviarRadio.addEventListener("change", ajustarMensagem);
+      // Protocolo, apelido e sugestão de apelido só valem com a ação "enviar" marcada.
+      function sincronizarEnvio() {
+        if (!enviarRadio) return;
+        const ativo = enviarRadio.checked;
+        [rotuloProtocolo, rotuloAlias, botaoAlias].forEach(function (n) {
+          n.hidden = !ativo;
+        });
+        protocolo.disabled = !ativo;
+        alias.disabled = !ativo;
+        botaoAlias.disabled = !ativo;
+        if (!ativo) {
+          limpar(listaCandidatos);
+          notaAlias.hidden = true;
+        }
+      }
+      function aoTrocarAcao() {
+        ajustarMensagem();
+        sincronizarEnvio();
+      }
+      aoTrocarAcao();
+      encerrar.addEventListener("change", aoTrocarAcao);
+      if (enviarRadio) enviarRadio.addEventListener("change", aoTrocarAcao);
       form.appendChild(el("label", { texto: "Mensagem ao solicitante (editável)" }, [mensagem]));
+      const botaoRascunho = el("button", {
+        classe: "botao secundario pequeno",
+        texto: "Sugerir rascunho",
+        attrs: { type: "button" },
+      });
+      form.appendChild(botaoRascunho);
+      const notaRascunho = el("div", { classe: "nota-info" });
+      notaRascunho.hidden = true;
+      form.appendChild(notaRascunho);
       form.appendChild(
         el("div", {
-          classe: "aviso",
+          classe: "nota-info",
           texto:
             "Em branco, vale o texto padrão. Protocolos, valores e contas são removidos; máximo de 5 linhas.",
         })
       );
 
-      form.appendChild(el("button", { classe: "botao", texto: "Resolver", attrs: { type: "submit" } }));
+      const botaoResolver = el("button", { classe: "botao", texto: "Resolver", attrs: { type: "submit" } });
+      form.appendChild(botaoResolver);
       form.appendChild(msg);
+
+      const rotaSugestao = "/financeiro/escalados/" + encodeURIComponent(item.id_escalonamento);
+
+      // Sugestões só sob clique do analista; nada é enviado nem gravado aqui.
+      botaoRascunho.addEventListener("click", async function () {
+        msg.textContent = "";
+        botaoRascunho.disabled = true;
+        try {
+          const r = await api(rotaSugestao + "/sugerir-rascunho", {
+            metodo: "POST",
+            corpo: { topicos_analista: justificativa.value.trim() },
+          });
+          mensagem.value = r.rascunho;
+          mensagemIntacta = false;
+          notaRascunho.textContent = "Origem do rascunho: " + traduzir(ORIGENS, r.origem, "Template");
+          notaRascunho.hidden = false;
+        } catch (e) {
+          msg.textContent = e.message;
+        } finally {
+          botaoRascunho.disabled = false;
+        }
+      });
+
+      if (botaoAlias) {
+        botaoAlias.addEventListener("click", async function () {
+          msg.textContent = "";
+          botaoAlias.disabled = true;
+          try {
+            const r = await api(rotaSugestao + "/sugerir-alias", {
+              metodo: "POST",
+              corpo: { termo: alias.value.trim() || null },
+            });
+            limpar(listaCandidatos);
+            r.candidatos.slice(0, 5).forEach(function (c) {
+              listaCandidatos.appendChild(
+                el("li", { texto: c.fornecedor + " — pontuação " + Number(c.pontuacao).toFixed(1) })
+              );
+            });
+            notaAlias.textContent =
+              (r.candidatos.length === 0 ? "Nenhum candidato. " : "") +
+              "A gravação só ocorre ao clicar em Resolver.";
+            notaAlias.hidden = false;
+          } catch (e) {
+            msg.textContent = e.message;
+          } finally {
+            botaoAlias.disabled = !(enviarRadio && enviarRadio.checked);
+          }
+        });
+      }
 
       form.addEventListener("submit", async function (ev) {
         ev.preventDefault();
@@ -729,8 +831,11 @@
         };
         if (justificativa.value.trim()) corpo.justificativa_interna = justificativa.value.trim();
         if (mensagem.value.trim()) corpo.mensagem_solicitante = mensagem.value.trim();
-        if (protocolo && protocolo.value.trim()) corpo.protocolo = protocolo.value.trim();
-        if (alias && alias.value.trim()) corpo.alias_aprendido = alias.value.trim();
+        if (corpo.acao_financeiro === "enviar") {
+          if (protocolo && protocolo.value.trim()) corpo.protocolo = protocolo.value.trim();
+          if (alias && alias.value.trim()) corpo.alias_aprendido = alias.value.trim();
+        }
+        botaoResolver.disabled = true;
         try {
           const atualizado = await api(
             "/financeiro/escalados/" + encodeURIComponent(item.id_escalonamento) + "/resolver",
@@ -740,17 +845,25 @@
           carregarLista();
         } catch (e) {
           msg.textContent = e.message;
+        } finally {
+          botaoResolver.disabled = false;
         }
       });
       return form;
     }
 
+    let sequenciaDetalhe = 0;
+
     async function abrirDetalhe(id) {
+      const minhaSeq = ++sequenciaDetalhe;
       selecionado = id;
       contextoBase.hidden = true;
       try {
-        desenharDetalhe(await api("/financeiro/escalados/" + encodeURIComponent(id)));
+        const item = await api("/financeiro/escalados/" + encodeURIComponent(id));
+        if (minhaSeq !== sequenciaDetalhe) return;
+        desenharDetalhe(item);
       } catch (e) {
+        if (minhaSeq !== sequenciaDetalhe) return;
         itemAtual = null;
         limpar(detalhe);
         detalhe.appendChild(el("p", { classe: "erro", texto: e.message }));

@@ -370,3 +370,59 @@ def test_selo_llm_nos_dois_apps_e_no_js() -> None:
 def test_regra_cortesia_e_traduzida_na_tela() -> None:
     assert REGRA_CORTESIA == "cortesia" and _chaves_quoted(_texto(JS), REGRA_CORTESIA)
     assert "Cortesia (sem pedido)" in _texto(JS)
+
+
+# ---- Auditoria da interface: travas, corrida, dica informativa e sugestões lazy -----------
+
+
+def test_semacento_usa_escape_unicode() -> None:
+    js = _texto(JS)
+    assert "\\u0300-\\u036f" in js
+    assert not re.search("[\u0300-\u036f]", js)
+
+
+def test_humanizar_nao_aplica_replace_global_sobre_nos() -> None:
+    js = _texto(JS)
+    corpo = js.split("function humanizar(")[1].split("\n  }\n")[0]
+    assert "NOS" not in corpo
+    assert "REGRAS" in corpo and '"\\\\b"' in corpo
+
+
+def test_abrir_detalhe_descarta_resposta_velha() -> None:
+    js = _texto(JS)
+    corpo = js.split("async function abrirDetalhe(")[1].split("// ---- feed")[0]
+    assert "const minhaSeq = ++sequenciaDetalhe" in corpo
+    assert "minhaSeq !== sequenciaDetalhe" in corpo
+    assert "let sequenciaDetalhe = 0" in js
+
+
+def test_dica_informativa_nao_usa_aviso_vermelho() -> None:
+    js = _texto(JS)
+    trecho = js.split("Em branco, vale o texto padrão")[0].rsplit("el(", 1)[1]
+    assert 'classe: "nota-info"' in trecho and "aviso" not in trecho
+    assert ".nota-info" in _texto(CSS)
+    assert js.count('classe: "aviso"') == 1  # só o bloqueio "Sem permissão"
+
+
+def test_travas_de_duplo_clique() -> None:
+    js = _texto(JS)
+    assert "c.disabled = true" in js and "botaoResolver.disabled = true" in js
+    assert "botaoResolver.disabled = false" in js
+
+
+def test_sugestoes_lazy_so_sob_clique_e_sem_gravar() -> None:
+    js = _texto(JS)
+    assert "/sugerir-rascunho" in js and "/sugerir-alias" in js
+    assert "topicos_analista" in js and "termo:" in js
+    assert "Sugerir rascunho" in js and "Sugerir apelido" in js
+    assert "A gravação só ocorre ao clicar em Resolver." in js
+    for rota in ("/sugerir-rascunho", "/sugerir-alias"):
+        assert js.count(rota) == 1
+    assert 'botaoRascunho.addEventListener("click"' in js
+
+
+def test_protocolo_e_apelido_seguem_a_acao_escolhida() -> None:
+    js = _texto(JS)
+    assert "function sincronizarEnvio" in js
+    assert "protocolo.disabled = !ativo" in js and "alias.disabled = !ativo" in js
+    assert 'corpo.acao_financeiro === "enviar"' in js
