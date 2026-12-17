@@ -191,8 +191,12 @@ def test_fluxo_5_websocket_entrega_eventos_em_ordem(cliente: TestClient) -> None
     assert nos[-1]["regra"] == "envio_permitido" and nos[-1]["uso_llm"] is False
     assert set(EventoPainel.model_fields) <= set(nos[0])
     assert eventos[-1]["tipo"] == "notificacao_solicitante"
-    textos = " ".join(str(v) for e in eventos for k, v in e.items() if k != "timestamp")
+    # id_pedido é chave de rastreio (preservado); timestamp tem microssegundos
+    textos = " ".join(
+        str(v) for e in eventos for k, v in e.items() if k not in ("timestamp", "id_pedido")
+    )
     assert not re.search(r"\d{5,}", textos) and CONTA not in textos
+    assert len({e["id_pedido"] for e in eventos}) == 1 and "*" not in eventos[0]["id_pedido"]
 
 
 def test_websocket_avisa_o_financeiro_do_escalado(cliente: TestClient) -> None:
@@ -507,3 +511,66 @@ def test_painel_limite(painel: TestClient) -> None:
 def test_painel_com_repositorio_em_memoria_devolve_vazio(cliente: TestClient) -> None:
     r = cliente.get("/financeiro/pagamentos", params={"q": "acme"})
     assert r.status_code == 200 and r.json() == []
+
+
+# --- EventoPainel: id_pedido preservado, texto sempre mascarado ----------------------------
+
+ID_LONGO = "PED-20251216-987654"
+BARRAS = "34191790010104351004791020150008291070026000"
+
+
+def test_evento_preserva_id_pedido_com_muitos_digitos() -> None:
+    evento = EventoPainel(tipo="no_grafo", id_pedido=ID_LONGO)
+    assert evento.id_pedido == ID_LONGO
+    assert EventoPainel(tipo="no_grafo", id_pedido="PED-7967792a81f4").id_pedido == (
+        "PED-7967792a81f4"
+    )
+
+
+def test_evento_continua_mascarando_conta_e_codigo_de_barras_no_texto() -> None:
+    evento = EventoPainel(
+        tipo="escalado_financeiro",
+        id_pedido=ID_LONGO,
+        detalhe=f"conta {CONTA} e boleto {BARRAS}",
+        departamento=f"TI {CONTA}",
+        no=f"buscar {CONTA}",
+        acao=f"escalar {CONTA}",
+        regra=f"regra {CONTA}",
+    )
+    assert evento.id_pedido == ID_LONGO
+    assert "****-9012" in evento.detalhe and CONTA not in evento.detalhe
+    assert BARRAS not in evento.detalhe and "[código de barras omitido]" in evento.detalhe
+    for texto in (evento.departamento, evento.no, evento.acao, evento.regra):
+        assert CONTA not in texto and "****-9012" in texto
+    textos = (evento.detalhe, evento.departamento, evento.no, evento.acao, evento.regra)
+    assert not any(re.search(r"\d{5,}", t) for t in textos)
+
+
+def test_evento_remove_codigo_de_barras_ate_do_id_pedido() -> None:
+    evento = EventoPainel(tipo="no_grafo", id_pedido=f"PED-{BARRAS}")
+    assert BARRAS not in evento.id_pedido
+
+
+class _CanalFalso:
+    def responder_solicitante(self, pedido: Any, decisao: Any) -> None:  # noqa: ARG002
+        return None
+
+    def enfileirar_financeiro(self, pedido: Any, decisao: Any) -> None:  # noqa: ARG002
+        return None
+
+
+def test_ao_evento_publica_o_id_pedido_exato() -> None:
+    from agente_comprovantes.agente.estado import EstadoPedido, registrar
+    from agente_comprovantes.dominio.modelos import Pedido
+
+    estado = EstadoPedido(
+        pedido=Pedido(
+            id_pedido=ID_LONGO, canal="slack", solicitante_id=ANA, texto="x", data_envio=AGORA
+        )
+    )
+    registrar(estado, "identificar", f"conta {CONTA}")
+    publicados: list[EventoPainel] = []
+    criar_ao_evento(publicados.append, _CanalFalso())(estado, estado.eventos[-1])
+    (evento,) = publicados
+    assert evento.id_pedido == ID_LONGO
+    assert CONTA not in evento.detalhe

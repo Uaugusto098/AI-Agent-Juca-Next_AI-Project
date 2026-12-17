@@ -1,6 +1,7 @@
 """Evento do painel (WebSocket) e o callback que liga o grafo ao barramento.
 
-Todo texto sai por `sanitizar_texto_log`: nunca conta completa nem código de barras.
+Todo texto sai por `sanitizar_texto_log`: nunca conta completa nem código de barras. A única
+exceção é `id_pedido`, chave de rastreio que só perde código de barras (`sanitizar_identificador`).
 O callback só espelha o que o grafo já decidiu; não aplica regra nenhuma.
 """
 
@@ -12,7 +13,10 @@ from pydantic import BaseModel, Field, field_validator
 
 from agente_comprovantes.agente.estado import EstadoPedido, EventoNo
 from agente_comprovantes.dominio.portas import CanalNotificacao
-from agente_comprovantes.resposta.mascaramento import sanitizar_texto_log
+from agente_comprovantes.resposta.mascaramento import (
+    sanitizar_identificador,
+    sanitizar_texto_log,
+)
 
 TipoEvento = Literal["no_grafo", "notificacao_solicitante", "escalado_financeiro"]
 EstimadorCusto = Callable[[EstadoPedido], float]
@@ -34,10 +38,17 @@ class EventoPainel(BaseModel):
     custo_estimado_usd: float = 0.0
     timestamp: datetime = Field(default_factory=_agora)
 
-    @field_validator("id_pedido", "departamento", "no", "detalhe", "acao", "regra")
+    @field_validator("departamento", "no", "detalhe", "acao", "regra")
     @classmethod
     def _sanitizar(cls, valor: str) -> str:
         return sanitizar_texto_log(valor)
+
+    @field_validator("id_pedido")
+    @classmethod
+    def _preservar_identificador(cls, valor: str) -> str:
+        # Chave de rastreio (o painel casa o evento com a conversa por ela): só o código de
+        # barras sai; dígitos seguidos do id não são conta e não podem ser mascarados.
+        return sanitizar_identificador(valor)
 
 
 def criar_ao_evento(

@@ -269,3 +269,65 @@ def test_codigos_internos_so_aparecem_como_chave_de_traducao() -> None:
     assert sem_tabelas != js  # as tabelas foram de fato removidas
     for codigo in ("regra_1_", "regra_2_", "regra_5_", "no_grafo", "verificar_info"):
         assert codigo not in sem_tabelas
+
+
+# ---- Bloco 3: acabamento visual offline e contrato de IDs com o app.js ---------------------
+
+CSS = WEB / "static" / "styles.css"
+IDS_USADOS_PELO_JS = [
+    "solicitante", "chat", "opcoes", "status-conversa", "erro", "formulario", "texto",
+    "enviar", "limpar", "lista", "detalhe", "feed", "conexao", "lista-aliases",
+    "tabela-base", "busca-termo", "contexto-base", "msg-base", "selo-ambiente",
+]  # fmt: skip
+
+
+def test_css_sem_host_fixo_nem_recurso_externo() -> None:
+    css = _texto(CSS)
+    assert "localhost" not in css and "127.0.0.1" not in css
+    assert not IP_FIXO.search(css)
+    assert "http://" not in css and "https://" not in css
+    assert "url(" not in css.lower()  # sem fontes, imagens ou CSS externos: 100% offline
+    assert "@import" not in css and "@font-face" not in css
+
+
+def test_css_tokens_fonte_de_sistema_e_layouts_da_demo() -> None:
+    css = _texto(CSS)
+    assert ":root" in css and "--marca:" in css and "--sombra:" in css
+    assert "system-ui" in css
+    assert "100dvh" in css  # Departamento e Financeiro ocupam a tela inteira
+    assert re.search(r"\.chip\s*\{[^}]*min-height:\s*44px", css)  # alvo de toque
+    assert re.search(r"\.envio\s*\{[^}]*env\(safe-area-inset-bottom", css)
+    assert "prefers-reduced-motion" in css
+
+
+@pytest.mark.parametrize(
+    "classe",
+    ["tag-aberto", "tag-resolvido", "tag-bloqueado", "tag-pode-enviar", "tag-restrito",
+     "selo-restrito", "sandbox", "separador", "guia-passos", "passos", "tabela"],
+)  # fmt: skip
+def test_css_define_as_classes_de_badge_e_blocos(classe: str) -> None:
+    assert f".{classe}" in _texto(CSS)
+
+
+def test_hub_tem_os_tres_atalhos() -> None:
+    html = _texto(WEB / "index.html")
+    for destino in ("/ui/departamento", "/ui/financeiro", "/docs"):
+        assert f'href="{destino}"' in html
+    assert (
+        len(re.findall(r'class="cartao( cartao-ref)?"', html)) == 3 and 'id="selo-ambiente"' in html
+    )
+
+
+def test_ids_usados_pelo_js_continuam_no_html() -> None:
+    js = _texto(JS)
+    html = "".join(_texto(h) for h in WEB.glob("*.html"))
+    for ident in IDS_USADOS_PELO_JS:
+        assert f'getElementById("{ident}")' in js or ident == "selo-ambiente"
+        assert f'id="{ident}"' in html
+
+
+def test_guia_como_operar_tem_4_cards_com_legenda_de_badges() -> None:
+    html = _texto(WEB / "financeiro.html")
+    guia = html.split('class="guia-passos"')[1].split("</ol>")[0]
+    assert guia.count("<li>") == 4
+    assert "tag-bloqueado" in guia and "tag-pode-enviar" in guia and "selo sandbox" in guia

@@ -68,10 +68,26 @@
       <section class="coluna" role="tabpanel" data-painel="guia" aria-label="Como operar" hidden>
         <h2>Como operar</h2>
         <ol class="guia-passos">
-          <li><strong>Sem permissão ou folha de pagamento:</strong> o caso só pode ser encerrado, com justificativa. A opção de enviar não existe para esses casos.</li>
-          <li><strong>Não encontrado ou apelido:</strong> abra a Base de Comprovantes, pesquise o pagamento, clique em "Usar protocolo", informe o apelido a aprender e envie.</li>
-          <li><strong>Aprendizado automático:</strong> o apelido confirmado passa a resolver pedidos futuros sem usar LLM.</li>
-          <li><strong>Ambiente Sandbox:</strong> os dados são sintéticos e ficam isolados da base oficial.</li>
+          <li>
+            <strong>Sem permissão ou folha de pagamento:</strong>
+            <span>o caso só pode ser encerrado, com justificativa. A opção de enviar não existe para esses casos.</span>
+            <span class="tag tag-bloqueado">Bloqueado por política</span>
+          </li>
+          <li>
+            <strong>Não encontrado ou apelido:</strong>
+            <span>abra a Base de Comprovantes, pesquise o pagamento, clique em "Usar protocolo", informe o apelido a aprender e envie.</span>
+            <span class="tag tag-pode-enviar">Pode enviar</span>
+          </li>
+          <li>
+            <strong>Aprendizado automático:</strong>
+            <span>o apelido confirmado passa a resolver pedidos futuros sem usar LLM.</span>
+            <span class="tag tag-resolvido">Resolvido</span>
+          </li>
+          <li>
+            <strong>Ambiente Sandbox:</strong>
+            <span>os dados são sintéticos e ficam isolados da base oficial.</span>
+            <span class="selo sandbox">Sandbox</span>
+          </li>
         </ol>
       </section>
     </div>
