@@ -43,6 +43,7 @@ Em rotinas financeiras, delegar controle de acesso ou busca de valores diretamen
 | [`docs/uso_ia.md`](./docs/uso_ia.md) | Uso de IA no desenvolvimento, governança, prompts e custos de assinatura ([versão PDF](./docs/pdf/Utilizacao_IA_Agente_Juca.pdf)). |
 | [`docs/integracao.md`](./docs/integracao.md) | Referência de integração via API REST + WebSocket e biblioteca Python embarcada. |
 | [`docs/evolucao/roadmap_e_producao.md`](./docs/evolucao/roadmap_e_producao.md) | Roadmap priorizado e requisitos obrigatórios para ambiente de produção. |
+| [`docs/manual_desenvolvimento.md`](./docs/manual_desenvolvimento.md) | Manual de planejamento fase a fase (Fases 1 a 12) que guiou a construção do agente e as skills de IA. |
 | [`resultados/predicoes.csv`](./resultados/predicoes.csv) | 7.800 predições acompanhadas das métricas agregadas em `resultados/metricas_*.json`. |
 | [`cenarios/`](./cenarios/) e [`tests/`](./tests/) | 7 cenários YAML executáveis no sandbox e 725 testes automatizados. |
 
