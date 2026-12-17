@@ -66,6 +66,12 @@
     return t.length >= 19 ? t.slice(11, 19) : t;
   }
 
+  function semAcento(texto) {
+    return String(texto || "")
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "");
+  }
+
   function abrirWS(aoEvento, aoEstado) {
     const url =
       (window.location.protocol === "https:" ? "wss:" : "ws:") +
@@ -96,15 +102,88 @@
   }
 
   async function carregarSelo() {
-    const selo = document.getElementById("selo-ambiente");
-    if (!selo) return;
+    const selos = document.querySelectorAll("#selo-ambiente, .selo-ambiente");
+    if (selos.length === 0) return;
+    let rotulo = "SEM CONEXÃO";
+    let sandbox = false;
     try {
       const saude = await api("/saude");
-      selo.textContent = String(saude.ambiente).toUpperCase();
-      if (saude.ambiente === "sandbox") selo.classList.add("sandbox");
+      rotulo = String(saude.ambiente).toUpperCase();
+      sandbox = saude.ambiente === "sandbox";
     } catch (e) {
-      selo.textContent = "SEM CONEXÃO";
+      /* mantém o rótulo de falha */
     }
+    Array.prototype.forEach.call(selos, function (selo) {
+      selo.textContent = rotulo;
+      if (sandbox) selo.classList.add("sandbox");
+    });
+  }
+
+  // ---------------------------------------------------------------- tradução humana
+  // Nenhum código interno chega à tela: tudo passa por estas tabelas.
+
+  const NOS = {
+    "identificar": "Identificação do solicitante",
+    "extrair": "Leitura do pedido",
+    "verificar_info": "Dados mínimos",
+    "buscar": "Busca na base",
+    "permissao": "Verificação de permissão",
+    "ambiguidade": "Checagem de ambiguidade",
+    "responder": "Emissão do comprovante",
+  };
+
+  const TIPOS_EVENTO = {
+    "no_grafo": "Etapa do agente",
+    "escalado_financeiro": "Novo caso escalado",
+    "notificacao_solicitante": "Retorno ao departamento",
+  };
+
+  const REGRAS = {
+    "regra_1_folha_restrito": "Folha de pagamento (restrito)",
+    "regra_2_area_dona": "Pagamento de outra área",
+    "regra_3_mais_de_um_pagamento": "Mais de um pagamento",
+    "regra_5_sem_comprovante": "Comprovante não encontrado",
+    "regra_6_informacao_minima": "Informação insuficiente",
+    "solicitante_desconhecido": "Solicitante não identificado",
+    "caso_inedito": "Caso fora do padrão",
+    "envio_permitido": "Envio autorizado",
+    "resolucao_financeiro": "Resolvido pelo Financeiro",
+  };
+
+  const ACOES = {
+    "enviar": "Enviar",
+    "escalar": "Escalar ao financeiro",
+    "pedir_informacao": "Pedir informação",
+    "encerrar": "Encerrar sem envio",
+    "encerrar_sem_envio": "Encerrar sem enviar",
+    "localizar_e_enviar": "Localizar o pagamento e enviar",
+  };
+
+  const STATUS = {
+    "nova": "Nova",
+    "aguardando": "Aguardando você",
+    "escalada": "Escalada ao financeiro",
+    "concluida": "Concluída",
+  };
+
+  function traduzir(tabela, codigo, padrao) {
+    return Object.prototype.hasOwnProperty.call(tabela, codigo) ? tabela[codigo] : padrao;
+  }
+
+  // Troca qualquer código conhecido por rótulo legível; o que sobrar de regra_* vira texto genérico.
+  function humanizar(texto) {
+    let t = String(texto === null || texto === undefined ? "" : texto);
+    Object.keys(REGRAS).forEach(function (codigo) {
+      t = t.split(codigo).join(REGRAS[codigo]);
+    });
+    t = t.replace(/regra_\w+/g, "regra da política");
+    Object.keys(NOS).forEach(function (codigo) {
+      t = t.replace(new RegExp("\\b" + codigo + "\\b", "g"), NOS[codigo]);
+    });
+    t = t.replace(/\b(pedir_informacao|escalar|enviar)\s*\(([^)]*)\)/g, function (m, acao, motivo) {
+      return traduzir(ACOES, acao, "Decisão") + " — " + motivo;
+    });
+    return t;
   }
 
   // ---------------------------------------------------------------- departamento
@@ -112,6 +191,11 @@
   const BOAS_VINDAS =
     "Olá! Para eu localizar o comprovante mais rápido, informe no pedido a data, " +
     "o valor e o favorecido (ou uma descrição do pagamento).";
+
+  function ehFinancas(area) {
+    const n = semAcento(area).trim().toLowerCase();
+    return n === "financas" || n === "financeiro";
+  }
 
   function iniciarDepartamento() {
     const seletor = document.getElementById("solicitante");
@@ -122,10 +206,21 @@
     const formulario = document.getElementById("formulario");
     const texto = document.getElementById("texto");
     const enviar = document.getElementById("enviar");
-    let conversa = null;
+    // Histórico contínuo da sessão: ids de pedido em ordem + a última versão de cada conversa.
+    const historico = [];
+    const conversasPorPedido = new Map();
 
     function solicitanteId() {
       return seletor.value;
+    }
+
+    function conversaAtiva() {
+      return historico.length > 0 ? conversasPorPedido.get(historico[historico.length - 1]) : null;
+    }
+
+    function guardar(conversa) {
+      if (!conversasPorPedido.has(conversa.id_pedido)) historico.push(conversa.id_pedido);
+      conversasPorPedido.set(conversa.id_pedido, conversa);
     }
 
     function mostrarErro(mensagem) {
@@ -135,16 +230,19 @@
     function desenhar() {
       limpar(chat);
       chat.appendChild(el("div", { classe: "msg guia", texto: BOAS_VINDAS }));
-      if (conversa) {
-        conversa.mensagens.forEach(function (m) {
+      historico.forEach(function (idPedido, i) {
+        const c = conversasPorPedido.get(idPedido);
+        if (i > 0) chat.appendChild(el("div", { classe: "separador", texto: "Nova solicitação" }));
+        c.mensagens.forEach(function (m) {
           chat.appendChild(el("div", { classe: "msg " + m.papel, texto: m.texto }));
         });
-      }
+      });
       chat.scrollTop = chat.scrollHeight;
 
+      const ativa = conversaAtiva();
       limpar(areaOpcoes);
-      if (conversa && conversa.status === "aguardando") {
-        conversa.opcoes.forEach(function (op) {
+      if (ativa && ativa.status === "aguardando") {
+        ativa.opcoes.forEach(function (op) {
           const rotulo = dataBR(op.data) + " · " + brl(op.valor);
           const chip = el("button", { classe: "chip", texto: rotulo, attrs: { type: "button" } });
           chip.addEventListener("click", function () {
@@ -154,28 +252,31 @@
         });
       }
 
-      const estado = conversa ? conversa.status : "nova";
-      status.textContent = estado;
+      const estado = ativa ? ativa.status : "nova";
+      status.textContent = traduzir(STATUS, estado, estado);
       status.className = "status status-" + estado;
-      const bloqueado = conversa !== null && conversa.status !== "aguardando";
-      texto.disabled = bloqueado;
-      enviar.disabled = bloqueado;
+      const semSolicitante = !solicitanteId();
+      texto.disabled = semSolicitante;
+      enviar.disabled = semSolicitante;
     }
 
-    async function executar(acao) {
+    async function executar(acao, restaurar) {
       mostrarErro("");
       enviar.disabled = true;
       try {
-        conversa = await acao();
+        guardar(await acao());
       } catch (e) {
         mostrarErro(e.message);
+        if (restaurar && !texto.value) texto.value = restaurar;
       }
       desenhar();
     }
 
     function escolher(indice) {
+      const ativa = conversaAtiva();
+      if (!ativa) return;
       executar(function () {
-        return api("/conversas/" + encodeURIComponent(conversa.id_conversa) + "/escolher", {
+        return api("/conversas/" + encodeURIComponent(ativa.id_conversa) + "/escolher", {
           metodo: "POST",
           corpo: { indice: indice, solicitante_id: solicitanteId() },
         });
@@ -187,60 +288,85 @@
       const conteudo = texto.value.trim();
       if (!conteudo || !solicitanteId()) return;
       texto.value = "";
+      // Só roteia: conversa aguardando continua; qualquer outra situação abre um novo pedido.
+      const ativa = conversaAtiva();
+      const continua = ativa !== null && ativa.status === "aguardando";
       executar(function () {
-        if (conversa === null) {
-          return api("/pedidos", {
+        if (continua) {
+          return api("/conversas/" + encodeURIComponent(ativa.id_conversa) + "/mensagens", {
             metodo: "POST",
-            corpo: { solicitante_id: solicitanteId(), texto: conteudo },
+            corpo: { texto: conteudo, solicitante_id: solicitanteId() },
           });
         }
-        return api("/conversas/" + encodeURIComponent(conversa.id_conversa) + "/mensagens", {
+        return api("/pedidos", {
           metodo: "POST",
-          corpo: { texto: conteudo, solicitante_id: solicitanteId() },
+          corpo: { solicitante_id: solicitanteId(), texto: conteudo },
         });
-      });
+      }, conteudo);
     });
 
     function reiniciar() {
-      conversa = null;
+      historico.length = 0;
+      conversasPorPedido.clear();
       mostrarErro("");
       texto.value = "";
       desenhar();
     }
 
-    document.getElementById("nova").addEventListener("click", reiniciar);
+    document.getElementById("limpar").addEventListener("click", reiniciar);
     seletor.addEventListener("change", reiniciar);
 
-    async function recarregarConversa() {
-      if (!conversa) return;
+    async function recarregarConversa(idPedido) {
+      const atual = conversasPorPedido.get(idPedido);
+      if (!atual) return;
       try {
-        conversa = await api("/conversas/" + encodeURIComponent(conversa.id_conversa));
+        guardar(await api("/conversas/" + encodeURIComponent(atual.id_conversa)));
         desenhar();
       } catch (e) {
         mostrarErro(e.message);
       }
     }
 
+    function recarregarAbertas() {
+      historico.slice().forEach(function (idPedido) {
+        const c = conversasPorPedido.get(idPedido);
+        if (c && c.status !== "concluida") recarregarConversa(idPedido);
+      });
+    }
+
     abrirWS(
       function (evento) {
-        if (
-          conversa &&
-          evento.tipo === "notificacao_solicitante" &&
-          evento.id_pedido === conversa.id_pedido
-        ) {
-          recarregarConversa();
+        if (evento.tipo !== "notificacao_solicitante") return;
+        // Resposta do Financeiro a qualquer pedido da sessão entra no histórico.
+        if (conversasPorPedido.has(evento.id_pedido)) {
+          recarregarConversa(evento.id_pedido);
+        } else if (String(evento.id_pedido).indexOf("*") !== -1) {
+          // o evento mascara ids com 5+ dígitos seguidos: sem como casar, relê as conversas abertas
+          recarregarAbertas();
         }
       },
       function (aberto) {
-        // eventos emitidos com o WS fora do ar não voltam: ao reconectar, relê a conversa
-        if (aberto) recarregarConversa();
+        // eventos emitidos com o WS fora do ar não voltam: ao reconectar, relê o que ainda estava aberto
+        if (aberto) recarregarAbertas();
       }
     );
 
     api("/solicitantes")
       .then(function (itens) {
-        itens.forEach(function (s) {
+        // Finanças só tem exceção para folha: vai ao fim da lista, com o papel explícito.
+        const comuns = itens.filter(function (s) {
+          return !ehFinancas(s.area);
+        });
+        const financas = itens.filter(function (s) {
+          return ehFinancas(s.area);
+        });
+        comuns.forEach(function (s) {
           seletor.appendChild(el("option", { texto: s.nome + " — " + s.area, attrs: { value: s.email } }));
+        });
+        financas.forEach(function (s) {
+          seletor.appendChild(
+            el("option", { texto: s.nome + " — Finanças (exceção: apenas folha)", attrs: { value: s.email } })
+          );
         });
         desenhar();
       })
@@ -252,20 +378,54 @@
 
   // ---------------------------------------------------------------- financeiro
 
+  const MSG_SEM_ESCALADO_ELEGIVEL =
+    "Selecione primeiro, na aba Escalados, um caso aberto que permita envio.";
+  const PADRAO_PROTOCOLO = /PAG-\d{4}-\d{6}/;
+
   function iniciarFinanceiro() {
     const lista = document.getElementById("lista");
     const detalhe = document.getElementById("detalhe");
     const feed = document.getElementById("feed");
     const conexao = document.getElementById("conexao");
-    const abas = Array.prototype.slice.call(document.querySelectorAll(".aba"));
-    let aba = "aberto";
+    const listaAliases = document.getElementById("lista-aliases");
+    const tabelaBase = document.getElementById("tabela-base");
+    const buscaTermo = document.getElementById("busca-termo");
+    const contextoBase = document.getElementById("contexto-base");
+    const msgBase = document.getElementById("msg-base");
+    const abasPrincipais = Array.prototype.slice.call(
+      document.querySelectorAll("button[data-painel]")
+    );
+    const paineis = Array.prototype.slice.call(document.querySelectorAll("section[data-painel]"));
+    const abasFiltro = Array.prototype.slice.call(document.querySelectorAll("button[data-filtro]"));
+    let painel = "escalados";
+    let filtro = "aberto";
     let selecionado = null;
+    let itemAtual = null;
+    let temporizadorBusca = null;
 
-    function marcarAba() {
-      abas.forEach(function (b) {
-        b.classList.toggle("ativa", b.getAttribute("data-aba") === aba);
+    // ---- abas principais
+
+    function trocarPainel(nome) {
+      painel = nome;
+      abasPrincipais.forEach(function (b) {
+        const ativa = b.getAttribute("data-painel") === nome;
+        b.classList.toggle("ativa", ativa);
+        b.setAttribute("aria-selected", ativa ? "true" : "false");
+      });
+      paineis.forEach(function (p) {
+        p.hidden = p.getAttribute("data-painel") !== nome;
+      });
+      if (nome === "base") buscarBase();
+      if (nome === "aliases") carregarAliases();
+    }
+
+    function marcarFiltro() {
+      abasFiltro.forEach(function (b) {
+        b.classList.toggle("ativa", b.getAttribute("data-filtro") === filtro);
       });
     }
+
+    // ---- fila de escalados
 
     let sequenciaLista = 0;
 
@@ -275,31 +435,20 @@
       const minha = ++sequenciaLista;
       const nos = [];
       try {
-        if (aba === "aliases") {
-          const aliases = await api("/financeiro/aliases");
-          if (aliases.length === 0) nos.push(el("li", { classe: "vazio", texto: "Nenhum apelido confirmado." }));
-          aliases.forEach(function (a) {
-            nos.push(
-              el("li", { classe: "item" }, [
-                el("strong", { texto: a.alias_original + " → " + a.fornecedor }),
-                el("small", { texto: "confirmado por " + a.confirmado_por }),
-              ])
-            );
+        const itens = await api("/financeiro/escalados?status=" + encodeURIComponent(filtro));
+        if (itens.length === 0) nos.push(el("li", { classe: "vazio", texto: "Nada por aqui." }));
+        itens.forEach(function (it) {
+          const motivo =
+            traduzir(REGRAS, it.regra, "Motivo não classificado") + " — " + humanizar(it.motivo);
+          const li = el("li", { classe: "item" + (it.id_escalonamento === selecionado ? " ativo" : "") }, [
+            el("strong", { texto: it.id_pedido + " · " + (it.area || "—") }),
+            el("small", { texto: motivo }),
+          ]);
+          li.addEventListener("click", function () {
+            abrirDetalhe(it.id_escalonamento);
           });
-        } else {
-          const itens = await api("/financeiro/escalados?status=" + encodeURIComponent(aba));
-          if (itens.length === 0) nos.push(el("li", { classe: "vazio", texto: "Nada por aqui." }));
-          itens.forEach(function (it) {
-            const li = el("li", { classe: "item" + (it.id_escalonamento === selecionado ? " ativo" : "") }, [
-              el("strong", { texto: it.id_pedido + " · " + (it.area || "—") }),
-              el("small", { texto: it.regra + " — " + it.motivo }),
-            ]);
-            li.addEventListener("click", function () {
-              abrirDetalhe(it.id_escalonamento);
-            });
-            nos.push(li);
-          });
-        }
+          nos.push(li);
+        });
       } catch (e) {
         nos.push(el("li", { classe: "erro", texto: e.message }));
       }
@@ -310,6 +459,119 @@
       });
     }
 
+    // ---- apelidos
+
+    let sequenciaAliases = 0;
+
+    async function carregarAliases() {
+      const minha = ++sequenciaAliases;
+      const nos = [];
+      try {
+        const aliases = await api("/financeiro/aliases");
+        if (aliases.length === 0) nos.push(el("li", { classe: "vazio", texto: "Nenhum apelido confirmado." }));
+        aliases.forEach(function (a) {
+          nos.push(
+            el("li", { classe: "item sem-clique" }, [
+              el("strong", { texto: a.alias_original + " → " + a.fornecedor }),
+              el("small", { texto: "confirmado por " + a.confirmado_por }),
+            ])
+          );
+        });
+      } catch (e) {
+        nos.push(el("li", { classe: "erro", texto: e.message }));
+      }
+      if (minha !== sequenciaAliases) return;
+      limpar(listaAliases);
+      nos.forEach(function (n) {
+        listaAliases.appendChild(n);
+      });
+    }
+
+    // ---- base de comprovantes
+
+    let sequenciaBase = 0;
+
+    function celula(conteudo) {
+      return el("td", { texto: conteudo === null || conteudo === undefined || conteudo === "" ? "—" : conteudo });
+    }
+
+    function linhaBase(p) {
+      const area = el("td", { texto: (p.area_dona || "—") + " · " + p.centro_custo }, [
+        p.restrito === true ? el("span", { classe: "selo-restrito", texto: "Restrito" }) : null,
+      ]);
+      const usar = el("button", {
+        classe: "botao secundario pequeno",
+        texto: "Usar protocolo",
+        attrs: { type: "button" },
+      });
+      usar.addEventListener("click", function () {
+        usarProtocolo(p.protocolo);
+      });
+      return el("tr", {}, [
+        celula(p.protocolo),
+        celula(p.fornecedor),
+        celula(dataBR(p.data)),
+        celula(brl(p.valor)),
+        area,
+        celula(p.forma),
+        celula(p.conta_mascarada),
+        el("td", {}, [usar]),
+      ]);
+    }
+
+    function linhaMensagem(classe, mensagem) {
+      return el("tr", {}, [el("td", { classe: classe, texto: mensagem, attrs: { colspan: "8" } })]);
+    }
+
+    async function buscarBase() {
+      const minha = ++sequenciaBase;
+      const termo = buscaTermo.value.trim();
+      const linhas = [];
+      try {
+        const itens = await api(
+          "/financeiro/pagamentos?q=" + encodeURIComponent(termo) + "&limite=50"
+        );
+        if (itens.length === 0) linhas.push(linhaMensagem("vazio", "Nenhum pagamento encontrado."));
+        itens.forEach(function (p) {
+          linhas.push(linhaBase(p));
+        });
+      } catch (e) {
+        linhas.push(linhaMensagem("erro", e.message));
+      }
+      if (minha !== sequenciaBase) return;
+      limpar(tabelaBase);
+      linhas.forEach(function (l) {
+        tabelaBase.appendChild(l);
+      });
+    }
+
+    buscaTermo.addEventListener("input", function () {
+      window.clearTimeout(temporizadorBusca);
+      temporizadorBusca = window.setTimeout(buscarBase, 300);
+    });
+
+    // A trava real é do backend; aqui só se evita oferecer o atalho a quem não pode receber envio.
+    function usarProtocolo(protocolo) {
+      if (itemAtual && itemAtual.status === "aberto" && itemAtual.pode_enviar === true) {
+        msgBase.textContent = "";
+        trocarPainel("escalados");
+        desenharDetalhe(itemAtual, protocolo);
+      } else {
+        msgBase.textContent = MSG_SEM_ESCALADO_ELEGIVEL;
+      }
+    }
+
+    function pesquisarNaBase(item) {
+      const achado = PADRAO_PROTOCOLO.exec(item.texto_pedido || "");
+      buscaTermo.value = achado ? achado[0] : "";
+      contextoBase.textContent = "Pedido em análise: " + (item.texto_pedido || "—");
+      contextoBase.hidden = false;
+      msgBase.textContent = "";
+      trocarPainel("base");
+    }
+
+    // ---- detalhe do escalado
+
     function campo(dl, rotulo, valor) {
       dl.appendChild(el("dt", { texto: rotulo }));
       dl.appendChild(el("dd", { texto: valor === null || valor === undefined || valor === "" ? "—" : valor }));
@@ -319,24 +581,50 @@
       return [el("strong", { texto: titulo }), el("div", { classe: "bloco", texto: conteudo || "—" })];
     }
 
-    function desenharDetalhe(item) {
+    function passosDoRastro(rastro) {
+      const passos = String(rastro || "")
+        .split("->")
+        .map(function (p) {
+          return p.trim();
+        })
+        .filter(Boolean);
+      const ol = el("ol", { classe: "passos" });
+      if (passos.length === 0) ol.appendChild(el("li", { texto: "Sem etapas registradas." }));
+      passos.forEach(function (no) {
+        ol.appendChild(el("li", { texto: traduzir(NOS, no, "Etapa do agente") }));
+      });
+      return [el("strong", { texto: "Rastro do atendimento" }), ol];
+    }
+
+    function desenharDetalhe(item, protocoloInicial) {
+      itemAtual = item;
       limpar(detalhe);
       const dl = el("dl");
       campo(dl, "Área", item.area);
       campo(dl, "Solicitante", item.solicitante_id);
-      campo(dl, "Regra", item.regra);
-      campo(dl, "Motivo", item.motivo);
-      campo(dl, "Ação sugerida", item.acao_sugerida);
+      campo(dl, "Motivo", traduzir(REGRAS, item.regra, "Motivo não classificado"));
+      campo(dl, "Detalhe", humanizar(item.motivo));
+      campo(dl, "Ação sugerida", traduzir(ACOES, item.acao_sugerida, "—"));
       detalhe.appendChild(dl);
       bloco("Pedido", item.texto_pedido).forEach(function (n) { detalhe.appendChild(n); });
-      bloco("Rastro", item.rastro).forEach(function (n) { detalhe.appendChild(n); });
-      bloco("Resumo do copiloto", item.resumo_copiloto).forEach(function (n) { detalhe.appendChild(n); });
+      passosDoRastro(item.rastro).forEach(function (n) { detalhe.appendChild(n); });
+      bloco("Resumo do copiloto", humanizar(item.resumo_copiloto)).forEach(function (n) { detalhe.appendChild(n); });
       bloco("Rascunho do copiloto", item.rascunho_copiloto).forEach(function (n) { detalhe.appendChild(n); });
+
+      const pesquisar = el("button", {
+        classe: "botao secundario",
+        texto: "Pesquisar na base",
+        attrs: { type: "button" },
+      });
+      pesquisar.addEventListener("click", function () {
+        pesquisarNaBase(item);
+      });
+      detalhe.appendChild(pesquisar);
 
       if (item.status === "resolvido") {
         const r = el("dl");
         campo(r, "Resolvido por", item.resolvido_por);
-        campo(r, "Ação", item.acao_financeiro);
+        campo(r, "Ação", traduzir(ACOES, item.acao_financeiro, "—"));
         campo(r, "Protocolo", item.protocolo);
         campo(r, "Justificativa", item.justificativa);
         detalhe.appendChild(el("h2", { texto: "Resolução" }));
@@ -344,10 +632,10 @@
         return;
       }
       detalhe.appendChild(el("h2", { texto: "Resolver" }));
-      detalhe.appendChild(formularioResolucao(item));
+      detalhe.appendChild(formularioResolucao(item, protocoloInicial));
     }
 
-    function formularioResolucao(item) {
+    function formularioResolucao(item, protocoloInicial) {
       const form = el("form", { classe: "resolucao" });
       const msg = el("p", { classe: "erro", attrs: { role: "alert" } });
 
@@ -358,7 +646,9 @@
       form.appendChild(el("label", { texto: "Justificativa" }, [justificativa]));
 
       const acoes = el("div", { classe: "opcoes-acao" });
-      const encerrar = el("input", { attrs: { type: "radio", name: "acao", value: "encerrar", checked: "checked" } });
+      const encerrarAttrs = { type: "radio", name: "acao", value: "encerrar" };
+      if (!protocoloInicial) encerrarAttrs.checked = "checked";
+      const encerrar = el("input", { attrs: encerrarAttrs });
       acoes.appendChild(el("label", {}, [encerrar, el("span", { texto: "Encerrar sem envio" })]));
 
       let protocolo = null;
@@ -366,9 +656,12 @@
       let enviarRadio = null;
       // Espelha a trava do backend: sem permissão, a opção "enviar" nem existe na tela.
       if (item.pode_enviar === true) {
-        enviarRadio = el("input", { attrs: { type: "radio", name: "acao", value: "enviar" } });
+        const enviarAttrs = { type: "radio", name: "acao", value: "enviar" };
+        if (protocoloInicial) enviarAttrs.checked = "checked";
+        enviarRadio = el("input", { attrs: enviarAttrs });
         acoes.appendChild(el("label", {}, [enviarRadio, el("span", { texto: "Enviar" })]));
         protocolo = el("input", { attrs: { type: "text", name: "protocolo" } });
+        if (protocoloInicial) protocolo.value = protocoloInicial;
         alias = el("input", { attrs: { type: "text", name: "alias_aprendido" } });
       }
       form.appendChild(acoes);
@@ -415,29 +708,51 @@
 
     async function abrirDetalhe(id) {
       selecionado = id;
+      contextoBase.hidden = true;
       try {
         desenharDetalhe(await api("/financeiro/escalados/" + encodeURIComponent(id)));
       } catch (e) {
+        itemAtual = null;
         limpar(detalhe);
         detalhe.appendChild(el("p", { classe: "erro", texto: e.message }));
       }
       carregarLista();
     }
 
+    // ---- feed ao vivo
+
     function registrarEvento(ev) {
-      const partes = [ev.tipo, ev.departamento, ev.no, ev.regra, ev.uso_llm ? "LLM" : "", ev.detalhe];
+      const tipo = traduzir(TIPOS_EVENTO, ev.tipo, "Evento");
+      const etapa = ev.no ? traduzir(NOS, ev.no, "Etapa do agente") : "";
+      const regra = ev.regra ? traduzir(REGRAS, ev.regra, "Motivo não classificado") : "";
+      const texto = humanizar(ev.detalhe);
+      const partes = [
+        ev.departamento,
+        etapa,
+        regra && texto.indexOf(regra) === -1 ? regra : "",
+        texto,
+        ev.uso_llm ? "usou IA" : "",
+      ];
       const linha = el("li", { classe: "evento " + ev.tipo }, [
-        el("strong", { texto: hora(ev.timestamp) + " · " + ev.tipo }),
-        el("div", { texto: partes.slice(1).filter(Boolean).join(" · ") }),
+        el("strong", { texto: hora(ev.timestamp) + " · " }, [el("span", { classe: "badge", texto: tipo })]),
+        el("div", { texto: partes.filter(Boolean).join(" · ") }),
       ]);
       feed.insertBefore(linha, feed.firstChild);
       while (feed.children.length > 100) feed.removeChild(feed.lastChild);
     }
 
-    abas.forEach(function (b) {
+    // ---- ligações
+
+    abasPrincipais.forEach(function (b) {
       b.addEventListener("click", function () {
-        aba = b.getAttribute("data-aba");
-        marcarAba();
+        trocarPainel(b.getAttribute("data-painel"));
+      });
+    });
+
+    abasFiltro.forEach(function (b) {
+      b.addEventListener("click", function () {
+        filtro = b.getAttribute("data-filtro");
+        marcarFiltro();
         carregarLista();
       });
     });
@@ -447,6 +762,7 @@
         registrarEvento(evento);
         if (evento.tipo === "escalado_financeiro" || evento.tipo === "notificacao_solicitante") {
           carregarLista();
+          if (painel === "aliases") carregarAliases();
         }
       },
       function (aberto) {
@@ -456,7 +772,8 @@
       }
     );
 
-    marcarAba();
+    marcarFiltro();
+    trocarPainel("escalados");
     carregarLista();
   }
 

@@ -215,13 +215,46 @@ h2 { font-size: 1.05rem; margin-bottom: 8px; }
 .resolucao .opcoes-acao label { flex-direction: row; align-items: center; gap: 6px; }
 .vazio { color: var(--suave); }
 
+/* ---------- bloco 2: abas, busca, separador do chat (mínimo funcional) ---------- */
+[hidden] { display: none !important; }
+
+.separador {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--suave);
+  font-size: 0.8rem;
+}
+.separador::before, .separador::after { content: ""; flex: 1; border-top: 1px solid var(--borda); }
+
+.principal { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.abas-principais { margin-bottom: 0; }
+.duas-colunas { display: grid; grid-template-columns: 1fr; gap: 16px; }
+.lateral { align-self: start; }
+.item.sem-clique { cursor: default; }
+.passos { margin: 6px 0 12px; padding-left: 22px; }
+.guia-passos { padding-left: 22px; display: flex; flex-direction: column; gap: 10px; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; background: #e8edf4; font-size: 0.75rem; }
+.botao.pequeno { min-height: 36px; padding: 0 12px; font-size: 0.85rem; }
+
+.busca { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 10px; }
+.busca label { font-weight: 600; }
+.busca input { flex: 1; min-width: 200px; min-height: 40px; padding: 8px 10px; font: inherit; border: 1px solid var(--borda); border-radius: 8px; }
+.aviso-base { min-height: 1.2em; margin: 0 0 8px; color: var(--alerta); font-weight: 600; }
+.tabela-rolavel { overflow-x: auto; }
+.tabela { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.tabela th, .tabela td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--borda); vertical-align: top; }
+.tabela th { color: var(--suave); white-space: nowrap; }
+.selo-restrito { margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: #fde4e1; color: var(--erro); font-size: 0.75rem; font-weight: 700; }
+
 /* ---------- responsivo ---------- */
 @media (min-width: 768px) {
+  .duas-colunas { grid-template-columns: minmax(220px, 1fr) minmax(300px, 1.6fr); align-items: start; }
   .hub { grid-template-columns: repeat(3, 1fr); }
   .chat { max-height: 60vh; }
 }
 @media (min-width: 1100px) {
-  .painel { grid-template-columns: minmax(260px, 1fr) minmax(360px, 1.6fr) minmax(260px, 1fr); align-items: start; }
+  .painel { grid-template-columns: minmax(0, 3fr) minmax(260px, 1fr); align-items: start; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -5,17 +5,28 @@ from collections.abc import Iterator, Sequence
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import get_args
 
 import duckdb
 import pytest
 from fastapi.testclient import TestClient
 
 from agente_comprovantes.adaptadores.canal.websocket import BarramentoWebSocket, CanalWebSocket
-from agente_comprovantes.agente.grafo import GrafoAgente
+from agente_comprovantes.agente.grafo import SEQUENCIA, GrafoAgente
+from agente_comprovantes.agente.inedito import REGRA_INEDITO
 from agente_comprovantes.agente.sessao import GerenciadorSessoes
 from agente_comprovantes.api.app import criar_app
-from agente_comprovantes.api.eventos import criar_ao_evento
+from agente_comprovantes.api.eventos import TipoEvento, criar_ao_evento
 from agente_comprovantes.dominio.modelos import CentroCusto, Pagamento, Solicitante
+from agente_comprovantes.dominio.politica import (
+    REGRA_1,
+    REGRA_2,
+    REGRA_3,
+    REGRA_5,
+    REGRA_6,
+    REGRA_ENVIO,
+    REGRA_SOLICITANTE,
+)
 
 RAIZ = Path(__file__).resolve().parents[1]
 WEB = RAIZ / "web"
@@ -93,6 +104,7 @@ def test_sem_colisao_com_a_api(cliente: TestClient) -> None:
     assert cliente.get("/solicitantes").json()[0]["email"] == ANA
     assert cliente.get("/financeiro/escalados").json() == []
     assert cliente.get("/financeiro/aliases").json() == []
+    assert cliente.get("/financeiro/pagamentos", params={"q": "acme"}).json() == []
     with cliente.websocket_connect("/ws/eventos"):
         pass
 
@@ -142,6 +154,8 @@ def test_web_sem_host_fixo_cdn_ou_innerhtml(caminho: Path) -> None:
     assert "http://" not in texto
     assert "https://" not in texto
     assert "innerhtml" not in texto.lower()
+    assert "document.write" not in texto
+    assert "eval(" not in texto
 
 
 def test_app_js_usa_origem_e_host_dinamicos() -> None:
@@ -157,3 +171,101 @@ def test_htmls_usam_assets_locais() -> None:
         texto = _texto(html)
         assert 'href="/static/styles.css"' in texto
         assert 'src="/static/app.js"' in texto
+
+
+# ---- Bloco 2: chat contínuo, abas do financeiro e tradução humana ------------------------
+
+JS = WEB / "static" / "app.js"
+
+
+def test_financeiro_tem_as_4_abas_e_paineis() -> None:
+    html = _texto(WEB / "financeiro.html")
+    for rotulo in ("Escalados", "Base de Comprovantes", "Apelidos", "Como operar"):
+        assert f">{rotulo}</button>" in html
+    for painel in ("escalados", "base", "aliases", "guia"):
+        assert 'role="tab"' in html
+        assert html.count(f'data-painel="{painel}"') == 2  # botão + seção
+    assert 'role="tabpanel"' in html
+    assert 'data-filtro="aberto"' in html and 'data-filtro="resolvido"' in html
+    for passo in ("Sem permissão ou folha", "Não encontrado ou apelido", "Aprendizado automático"):
+        assert passo in html
+    assert "Ambiente Sandbox" in html
+
+
+def test_financeiro_consulta_a_base_de_comprovantes() -> None:
+    js = _texto(JS)
+    assert "/financeiro/pagamentos?q=" in js
+    assert "limite=50" in js
+    assert "encodeURIComponent(termo)" in js
+    assert "Usar protocolo" in js and "Pesquisar na base" in js
+    assert "conta_mascarada" in js
+    assert "codigo_barras" not in js and "conta_destino" not in js
+    html = _texto(WEB / "financeiro.html")
+    for coluna in ("Protocolo", "Fornecedor", "Data", "Valor", "Área / Centro", "Forma", "Conta"):
+        assert f"<th>{coluna}</th>" in html
+    assert 'id="selo-base"' in html and 'type="search"' in html
+
+
+def test_trava_pode_enviar_continua_espelhando_o_backend() -> None:
+    js = _texto(JS)
+    assert "item.pode_enviar === true" in js
+    assert "itemAtual.pode_enviar === true" in js
+    assert "Sem permissão: este caso só pode ser encerrado." in js
+
+
+def test_departamento_tem_chat_continuo() -> None:
+    html = _texto(WEB / "departamento.html")
+    assert "Limpar tela" in html and 'id="limpar"' in html
+    assert "Nova solicitação" not in html and 'id="nova"' not in html
+    js = _texto(JS)
+    assert "conversasPorPedido" in js
+    assert '"Nova solicitação"' in js and "separador" in js
+    assert 'ativa.status === "aguardando"' in js
+    assert '"/pedidos"' in js
+    assert "/mensagens" in js and "/escolher" in js
+    assert '"notificacao_solicitante"' in js
+    assert " — Finanças (exceção: apenas folha)" in js
+    # ids de pedido com 5+ dígitos chegam mascarados (`*`) no evento: relê as conversas abertas
+    assert 'indexOf("*")' in js and "recarregarAbertas" in js
+
+
+def _chaves_quoted(js: str, codigo: str) -> bool:
+    return f'"{codigo}":' in js
+
+
+def test_traducoes_cobrem_nos_eventos_e_regras_do_backend() -> None:
+    js = _texto(JS)
+    nos = set(SEQUENCIA)
+    assert nos == {"identificar", "extrair", "verificar_info", "buscar", "permissao",
+                   "ambiguidade", "responder"}  # fmt: skip
+    regras = {
+        REGRA_1, REGRA_2, REGRA_3, REGRA_5, REGRA_6, REGRA_ENVIO, REGRA_SOLICITANTE,
+        REGRA_INEDITO, "resolucao_financeiro",
+    }  # fmt: skip
+    codigos = nos | set(get_args(TipoEvento)) | regras
+    faltando = {c for c in codigos if not _chaves_quoted(js, c)}
+    assert not faltando
+
+
+def test_traducoes_usam_rotulos_humanos() -> None:
+    js = _texto(JS)
+    rotulos = [
+        "Identificação do solicitante", "Leitura do pedido", "Dados mínimos", "Busca na base",
+        "Verificação de permissão", "Checagem de ambiguidade", "Emissão do comprovante",
+        "Etapa do agente", "Novo caso escalado", "Retorno ao departamento",
+        "Folha de pagamento (restrito)", "Pagamento de outra área", "Mais de um pagamento",
+        "Comprovante não encontrado", "Informação insuficiente", "Solicitante não identificado",
+        "Caso fora do padrão", "Envio autorizado", "Resolvido pelo Financeiro",
+    ]  # fmt: skip
+    assert [r for r in rotulos if r not in js] == []
+
+
+def test_codigos_internos_so_aparecem_como_chave_de_traducao() -> None:
+    """Fora das tabelas, nenhum nome interno pode ser escrito direto na tela."""
+    js = _texto(JS)
+    sem_tabelas = re.sub(
+        r"const (NOS|TIPOS_EVENTO|REGRAS|ACOES|STATUS) = \{.*?\n  \};", "", js, flags=re.S
+    )
+    assert sem_tabelas != js  # as tabelas foram de fato removidas
+    for codigo in ("regra_1_", "regra_2_", "regra_5_", "no_grafo", "verificar_info"):
+        assert codigo not in sem_tabelas

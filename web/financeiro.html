@@ -14,22 +14,72 @@
     <span id="conexao" class="conexao conexao-off">desconectado</span>
   </header>
   <main class="painel">
-    <section class="coluna" aria-label="Fila">
-      <nav class="abas" role="tablist">
-        <button type="button" class="aba ativa" data-aba="aberto">Abertos</button>
-        <button type="button" class="aba" data-aba="resolvido">Resolvidos</button>
-        <button type="button" class="aba" data-aba="aliases">Apelidos</button>
+    <div class="principal">
+      <nav class="abas abas-principais" role="tablist" aria-label="Seções do financeiro">
+        <button type="button" class="aba ativa" role="tab" aria-selected="true" data-painel="escalados">Escalados</button>
+        <button type="button" class="aba" role="tab" aria-selected="false" data-painel="base">Base de Comprovantes</button>
+        <button type="button" class="aba" role="tab" aria-selected="false" data-painel="aliases">Apelidos</button>
+        <button type="button" class="aba" role="tab" aria-selected="false" data-painel="guia">Como operar</button>
       </nav>
-      <ul id="lista" class="lista"></ul>
-    </section>
-    <section class="coluna" aria-label="Detalhe">
-      <h2>Detalhe</h2>
-      <div id="detalhe" class="detalhe"><p class="vazio">Selecione um escalado da fila.</p></div>
-    </section>
-    <section class="coluna" aria-label="Eventos ao vivo">
+
+      <section class="coluna" role="tabpanel" data-painel="escalados" aria-label="Escalados">
+        <div class="duas-colunas">
+          <div>
+            <nav class="abas" aria-label="Filtro da fila">
+              <button type="button" class="aba ativa" data-filtro="aberto">Abertos</button>
+              <button type="button" class="aba" data-filtro="resolvido">Resolvidos</button>
+            </nav>
+            <ul id="lista" class="lista"></ul>
+          </div>
+          <div>
+            <h2>Detalhe</h2>
+            <div id="detalhe" class="detalhe"><p class="vazio">Selecione um escalado da fila.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="coluna" role="tabpanel" data-painel="base" aria-label="Base de Comprovantes" hidden>
+        <div class="busca">
+          <label for="busca-termo"><span aria-hidden="true">🔍</span> Pesquisar</label>
+          <input id="busca-termo" type="search" maxlength="100"
+            placeholder="Protocolo, fornecedor, área, centro, data ou valor">
+          <span id="selo-base" class="selo selo-ambiente">…</span>
+        </div>
+        <p id="contexto-base" class="bloco" hidden></p>
+        <p id="msg-base" class="aviso-base" role="status" aria-live="polite"></p>
+        <div class="tabela-rolavel">
+          <table class="tabela">
+            <thead>
+              <tr>
+                <th>Protocolo</th><th>Fornecedor</th><th>Data</th><th>Valor</th>
+                <th>Área / Centro</th><th>Forma</th><th>Conta</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="tabela-base"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="coluna" role="tabpanel" data-painel="aliases" aria-label="Apelidos" hidden>
+        <h2>Apelidos confirmados</h2>
+        <ul id="lista-aliases" class="lista"></ul>
+      </section>
+
+      <section class="coluna" role="tabpanel" data-painel="guia" aria-label="Como operar" hidden>
+        <h2>Como operar</h2>
+        <ol class="guia-passos">
+          <li><strong>Sem permissão ou folha de pagamento:</strong> o caso só pode ser encerrado, com justificativa. A opção de enviar não existe para esses casos.</li>
+          <li><strong>Não encontrado ou apelido:</strong> abra a Base de Comprovantes, pesquise o pagamento, clique em "Usar protocolo", informe o apelido a aprender e envie.</li>
+          <li><strong>Aprendizado automático:</strong> o apelido confirmado passa a resolver pedidos futuros sem usar LLM.</li>
+          <li><strong>Ambiente Sandbox:</strong> os dados são sintéticos e ficam isolados da base oficial.</li>
+        </ol>
+      </section>
+    </div>
+
+    <aside class="coluna lateral" aria-label="Eventos ao vivo">
       <h2>Eventos ao vivo</h2>
       <ul id="feed" class="feed"></ul>
-    </section>
+    </aside>
   </main>
   <script src="/static/app.js"></script>
 </body>
