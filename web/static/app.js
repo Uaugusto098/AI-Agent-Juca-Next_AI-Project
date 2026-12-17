@@ -626,7 +626,7 @@
         campo(r, "Resolvido por", item.resolvido_por);
         campo(r, "Ação", traduzir(ACOES, item.acao_financeiro, "—"));
         campo(r, "Protocolo", item.protocolo);
-        campo(r, "Justificativa", item.justificativa);
+        campo(r, "Justificativa interna", item.justificativa);
         detalhe.appendChild(el("h2", { texto: "Resolução" }));
         detalhe.appendChild(r);
         return;
@@ -642,8 +642,9 @@
       const resolvidoPor = el("input", { attrs: { type: "text", name: "resolvido_por", required: "required" } });
       form.appendChild(el("label", { texto: "Resolvido por (obrigatório)" }, [resolvidoPor]));
 
-      const justificativa = el("textarea", { attrs: { name: "justificativa", rows: "2" } });
-      form.appendChild(el("label", { texto: "Justificativa" }, [justificativa]));
+      // Auditoria interna: nunca vai ao solicitante.
+      const justificativa = el("textarea", { attrs: { name: "justificativa_interna", rows: "2" } });
+      form.appendChild(el("label", { texto: "Justificativa interna (auditoria)" }, [justificativa]));
 
       const acoes = el("div", { classe: "opcoes-acao" });
       const encerrarAttrs = { type: "radio", name: "acao", value: "encerrar" };
@@ -674,6 +675,33 @@
         );
       }
 
+      // Mensagem ao solicitante: pré-preenchida com o rascunho do copiloto. Com permissão, o rascunho
+      // é um aviso de espera; ao marcar "Enviar", enquanto intacto, o campo esvazia e vale o
+      // comprovante padrão do backend. Texto editado pelo analista nunca é sobrescrito.
+      const rascunho = item.rascunho_copiloto || "";
+      let mensagemIntacta = true;
+      const mensagem = el("textarea", {
+        attrs: { name: "mensagem_solicitante", rows: "5", maxlength: "1000" },
+      });
+      mensagem.addEventListener("input", function () {
+        mensagemIntacta = false;
+      });
+      function ajustarMensagem() {
+        if (!mensagemIntacta) return;
+        mensagem.value = enviarRadio && enviarRadio.checked ? "" : rascunho;
+      }
+      ajustarMensagem();
+      encerrar.addEventListener("change", ajustarMensagem);
+      if (enviarRadio) enviarRadio.addEventListener("change", ajustarMensagem);
+      form.appendChild(el("label", { texto: "Mensagem ao solicitante (editável)" }, [mensagem]));
+      form.appendChild(
+        el("div", {
+          classe: "aviso",
+          texto:
+            "Em branco, vale o texto padrão. Protocolos, valores e contas são removidos; máximo de 5 linhas.",
+        })
+      );
+
       form.appendChild(el("button", { classe: "botao", texto: "Resolver", attrs: { type: "submit" } }));
       form.appendChild(msg);
 
@@ -688,8 +716,9 @@
         const corpo = {
           acao_financeiro: enviarRadio && enviarRadio.checked ? "enviar" : "encerrar",
           resolvido_por: quem,
-          justificativa: justificativa.value.trim(),
         };
+        if (justificativa.value.trim()) corpo.justificativa_interna = justificativa.value.trim();
+        if (mensagem.value.trim()) corpo.mensagem_solicitante = mensagem.value.trim();
         if (protocolo && protocolo.value.trim()) corpo.protocolo = protocolo.value.trim();
         if (alias && alias.value.trim()) corpo.alias_aprendido = alias.value.trim();
         try {

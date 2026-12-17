@@ -257,3 +257,121 @@ def test_estado_persistido_e_retomado_por_nova_instancia() -> None:
     assert isinstance(outra.obter_conversa(r.id_conversa), ResumoConversa)
     assert outra.obter_conversa("CONV-inexistente") is None
     assert outra.escolher_opcao(r.id_conversa, 0).acao == "enviar"
+
+
+# --- Subfase 13A: justificativa interna, mensagem ao solicitante e teto de opções ----------
+
+FIN13 = "fin@olx.example"
+
+
+def _montar_com(pagamentos: Sequence[Pagamento]) -> GerenciadorSessoes:
+    repo = RepositorioMemoria(pagamentos)
+    nomes = sorted({p.favorecido_normalizado for p in pagamentos})
+    grafo = GrafoAgente(repo, fornecedores_conhecidos=nomes)
+    return GerenciadorSessoes(
+        duckdb.connect(":memory:"), grafo, repo, {c.codigo: c for c in CENTROS},
+        agora=lambda: AGORA,
+    )  # fmt: skip
+
+
+def test_opcoes_limitadas_a_cinco_e_indice_mapeia_a_lista_exposta() -> None:
+    gama = [
+        _pag(f"PAG-2025-0002{i:02d}", "Gama SA", date(2023, 3, 1 + i), f"{100 + i}.00")
+        for i in reversed(range(7))
+    ]
+    sessoes = _montar_com(gama)
+    r = sessoes.iniciar_conversa(ANA, "comprovante da Gama SA")
+    assert r.status == "aguardando" and r.acao == "pedir_informacao"
+    assert [o.indice for o in r.opcoes] == [0, 1, 2, 3, 4]
+    assert [o.valor for o in r.opcoes] == [Decimal(f"{100 + i}.00") for i in range(5)]
+    assert all(set(o.model_dump()) == {"indice", "data", "valor"} for o in r.opcoes)
+    assert _linhas(r.resposta) <= 5 and "PAG-" not in r.resposta
+    with pytest.raises(ValueError):  # a 6ª opção não é clicável
+        sessoes.escolher_opcao(r.id_conversa, 5)
+    r2 = sessoes.escolher_opcao(r.id_conversa, 4, solicitante_id=ANA)
+    assert r2.acao == "enviar" and "R$ 104,00" in r2.resposta
+
+
+def _escalado_nao_encontrado(sessoes: GerenciadorSessoes) -> str:
+    r = sessoes.iniciar_conversa(ANA, "comprovante do dia 10/01/2023")
+    assert r.id_escalonamento
+    return r.id_escalonamento
+
+
+def test_mensagem_ao_solicitante_em_enviar_mantem_so_o_protocolo_autorizado() -> None:
+    sessoes, _, _ = _montar()
+    id_esc = _escalado_nao_encontrado(sessoes)
+    item = sessoes.resolver_escalado(
+        id_esc, acao_financeiro="enviar", protocolo="PAG-2025-000011",
+        justificativa="legado ignorado", justificativa_interna="auditoria XPTO",
+        mensagem_solicitante=(
+            f"Olá! Segue o PAG-2025-000011 (e não o PAG-2025-000001).\nConta {CONTA}."
+        ),
+        resolvido_por=FIN13,
+    )  # fmt: skip
+    assert item.justificativa == "auditoria XPTO"
+    conversa = sessoes.obter_conversa(item.id_conversa)
+    assert conversa is not None and conversa.acao == "enviar"
+    assert "PAG-2025-000011" in conversa.resposta
+    assert "PAG-2025-000001" not in conversa.resposta and CONTA not in conversa.resposta
+    assert "****-9012" in conversa.resposta and _linhas(conversa.resposta) <= 5
+    textos = " ".join(m.texto for m in conversa.mensagens)
+    assert "auditoria XPTO" not in textos and "legado ignorado" not in textos
+
+
+def test_justificativa_legada_vale_sem_interna_e_interna_prevalece() -> None:
+    sessoes, _, _ = _montar()
+    a, b = _escalado_nao_encontrado(sessoes), _escalado_nao_encontrado(sessoes)
+    legado = sessoes.resolver_escalado(
+        a, acao_financeiro="encerrar", justificativa="motivo legado", resolvido_por=FIN13
+    )
+    novo = sessoes.resolver_escalado(
+        b, acao_financeiro="encerrar", justificativa="motivo legado",
+        justificativa_interna="motivo novo", resolvido_por=FIN13,
+    )  # fmt: skip
+    assert legado.justificativa == "motivo legado" and novo.justificativa == "motivo novo"
+
+
+def test_mensagem_vazia_ou_omissa_mantem_o_texto_padrao() -> None:
+    sessoes, _, _ = _montar()
+    a, b = _escalado_nao_encontrado(sessoes), _escalado_nao_encontrado(sessoes)
+    for id_esc, mensagem in ((a, None), (b, "   ")):
+        item = sessoes.resolver_escalado(
+            id_esc, acao_financeiro="encerrar", mensagem_solicitante=mensagem,
+            resolvido_por=FIN13,
+        )  # fmt: skip
+        conversa = sessoes.obter_conversa(item.id_conversa)
+        assert conversa is not None and "não poderá enviar" in conversa.resposta
+
+
+def test_mensagem_em_caso_bloqueado_nao_vaza_protocolo_valor_conta_nem_interna() -> None:
+    sessoes, _, _ = _montar()
+    r = sessoes.iniciar_conversa(MARCOS, "comprovante da Folha Co")
+    assert r.id_escalonamento
+    barras = "23790123456789012345678901234567890123456789012"
+    item = sessoes.resolver_escalado(
+        r.id_escalonamento, acao_financeiro="encerrar",
+        justificativa_interna="folha confirmada pelo RH",
+        mensagem_solicitante=(
+            f"Olá! O PAG-2025-000004 de R$ 9.000,00 existe.\nConta {CONTA}\nBoleto {barras}"
+        ),
+        resolvido_por=FIN13,
+    )  # fmt: skip
+    conversa = sessoes.obter_conversa(item.id_conversa)
+    assert conversa is not None
+    assert "PAG-" not in conversa.resposta and "9.000" not in conversa.resposta
+    assert not re.search(r"\d{5,}", conversa.resposta) and _linhas(conversa.resposta) <= 5
+    textos = " ".join(m.texto for m in conversa.mensagens)
+    assert "folha confirmada pelo RH" not in textos
+    assert item.justificativa == "folha confirmada pelo RH"
+
+
+def test_mensagem_com_mais_de_cinco_linhas_e_recusada_sem_resolver() -> None:
+    sessoes, _, _ = _montar()
+    id_esc = _escalado_nao_encontrado(sessoes)
+    with pytest.raises(ValueError):
+        sessoes.resolver_escalado(
+            id_esc, acao_financeiro="encerrar", mensagem_solicitante="a\nb\nc\nd\ne\nf",
+            resolvido_por=FIN13,
+        )  # fmt: skip
+    assert sessoes.obter_escalado(id_esc).status == "aberto"  # type: ignore[union-attr]

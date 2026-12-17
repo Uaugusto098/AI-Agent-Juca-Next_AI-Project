@@ -4,6 +4,7 @@
 *.duckdb.wal
 resultados/erros_dev.csv
 saida/teste_individual/
+cenarios/propostos/
 
 # segredos e configuração local
 .env

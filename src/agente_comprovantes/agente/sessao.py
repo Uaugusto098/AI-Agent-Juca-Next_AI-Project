@@ -6,6 +6,7 @@ Destinatário fixo: toda resposta é anexada à conversa do solicitante original
 """
 
 import json
+import re
 import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping
@@ -21,7 +22,14 @@ from agente_comprovantes.agente.copiloto import analisar_escalonamento
 from agente_comprovantes.agente.estado import EstadoPedido
 from agente_comprovantes.agente.grafo import GrafoAgente
 from agente_comprovantes.aprendizado.aliases import AliasAprendido, MemoriaCasosDuckDB
-from agente_comprovantes.dominio.modelos import Acao, CentroCusto, Decisao, Pagamento, Pedido
+from agente_comprovantes.dominio.modelos import (
+    MAX_LINHAS_RESPOSTA,
+    Acao,
+    CentroCusto,
+    Decisao,
+    Pagamento,
+    Pedido,
+)
 from agente_comprovantes.dominio.modelos import Canal as CanalPedido
 from agente_comprovantes.dominio.politica import (
     REGRA_1,
@@ -43,6 +51,10 @@ _STATUS_POR_ACAO: dict[Acao, StatusConversa] = {
     "enviar": "concluida",
 }
 REGRAS_SEM_ENVIO = frozenset({REGRA_1, REGRA_2, REGRA_SOLICITANTE})
+MAX_OPCOES_CLICAVEIS = 5
+_PROTOCOLO = re.compile(r"PAG-\d{4}-\d{6}")
+_VALOR_BRL = re.compile(r"R\$\s*\d[\d.,]*")
+_OMITIDO = "[informação omitida]"
 
 _CRIAR_CONVERSAS = """
 CREATE TABLE IF NOT EXISTS conversas (
@@ -167,8 +179,38 @@ class RepositorioPesquisavel(Protocol):
 
 
 def _opcoes_ordenadas(estado: EstadoPedido) -> list[Pagamento]:
-    """Mesma ordem do template (data, valor); o índice de `escolher_opcao` é estável."""
-    return sorted(estado.opcoes_ambiguas, key=lambda p: (p.data, p.valor, p.protocolo))
+    """Mesma ordem do template (data, valor), limitada a 5; o índice de `escolher_opcao` é estável.
+
+    É a única fonte da lista exposta ao solicitante e do mapeamento do índice escolhido.
+    """
+    ordenadas = sorted(estado.opcoes_ambiguas, key=lambda p: (p.data, p.valor, p.protocolo))
+    return ordenadas[:MAX_OPCOES_CLICAVEIS]
+
+
+def _sanear_mensagem(
+    texto: str | None, *, pode_enviar: bool, protocolo_autorizado: str | None
+) -> str | None:
+    """Sanitiza a mensagem editada pelo financeiro. `None` = usar o texto padrão.
+
+    Só um protocolo autorizado pela política sobrevive; sem permissão (Regra 1/2/solicitante
+    desconhecido) nem protocolo nem valor monetário saem, para não confirmar que o pagamento existe.
+    """
+    if texto is None or not texto.strip():
+        return None
+    limpo = sanitizar_texto_log(texto.strip())
+    limpo = _PROTOCOLO.sub(
+        lambda m: (
+            m.group(0)
+            if pode_enviar and protocolo_autorizado and m.group(0) == protocolo_autorizado
+            else _OMITIDO
+        ),
+        limpo,
+    )
+    if not pode_enviar:
+        limpo = _VALOR_BRL.sub(_OMITIDO, limpo)
+    if len([linha for linha in limpo.splitlines() if linha.strip()]) > MAX_LINHAS_RESPOSTA:
+        raise ValueError(f"mensagem ao solicitante excede {MAX_LINHAS_RESPOSTA} linhas")
+    return limpo
 
 
 def _resposta_final(estado: EstadoPedido) -> str:
@@ -561,6 +603,8 @@ class GerenciadorSessoes:
         acao_financeiro: Literal["enviar", "encerrar"],
         protocolo: str | None = None,
         justificativa: str = "",
+        justificativa_interna: str | None = None,
+        mensagem_solicitante: str | None = None,
         resolvido_por: str,
         alias_aprendido: str | None = None,
     ) -> ItemEscalado:
@@ -574,8 +618,20 @@ class GerenciadorSessoes:
                 raise ValueError("resolvido_por é obrigatório")
             estado, extra = self._carregar(item.id_conversa)
             pagamento: Pagamento | None = None
+            # Auditoria interna: a nova prevalece; `justificativa` fica por retrocompatibilidade.
+            interna = sanitizar_texto_log(
+                (justificativa_interna or "").strip() or justificativa.strip()
+            )
             if acao_financeiro == "enviar":
                 resposta, pagamento = self._resposta_envio(item, estado, protocolo)
+                resposta = (
+                    _sanear_mensagem(
+                        mensagem_solicitante,
+                        pode_enviar=item.pode_enviar,
+                        protocolo_autorizado=pagamento.protocolo,
+                    )
+                    or resposta
+                )
                 acao_final: Acao = "enviar"
                 decisao_caso = Decisao(
                     acao="enviar",
@@ -586,12 +642,13 @@ class GerenciadorSessoes:
                     resposta_rascunho=resposta,
                 )
             elif acao_financeiro == "encerrar":
-                resposta = sanitizar_texto_log("\n".join(_RESPOSTA_ENCERRADO))
+                resposta = _sanear_mensagem(
+                    mensagem_solicitante, pode_enviar=item.pode_enviar, protocolo_autorizado=None
+                ) or sanitizar_texto_log("\n".join(_RESPOSTA_ENCERRADO))
                 acao_final = "escalar"
                 decisao_caso = Decisao(
                     acao="escalar",
-                    motivo=sanitizar_texto_log(justificativa.strip())
-                    or "Encerrado pelo financeiro sem envio.",
+                    motivo=interna or "Encerrado pelo financeiro sem envio.",
                     regra=item.regra,
                     resposta_rascunho=resposta,
                 )
@@ -608,7 +665,7 @@ class GerenciadorSessoes:
                 [
                     acao_financeiro,
                     protocolo.strip() if acao_financeiro == "enviar" and protocolo else None,
-                    justificativa,
+                    interna,
                     resolvido_por.strip(),
                     agora,
                     id_escalonamento,

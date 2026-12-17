@@ -3,6 +3,7 @@
 Sem regra de negócio: `LookupError` vira 404 e `ValueError` vira 400, só isso.
 """
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
@@ -13,7 +14,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from agente_comprovantes.adaptadores.canal.websocket import BarramentoWebSocket, CanalWebSocket
+from agente_comprovantes.adaptadores.canal.websocket import (
+    BarramentoWebSocket,
+    CanalWebSocket,
+    instalar_filtro_winerror_10054,
+)
 from agente_comprovantes.adaptadores.repositorio.duckdb import RepositorioDuckDB
 from agente_comprovantes.agente.copiloto_llm import GeradorTextoAPI, OrcamentoRascunho
 from agente_comprovantes.agente.grafo import GrafoAgente
@@ -55,6 +60,8 @@ def criar_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        # no Windows, silencia só o WinError 10054 benigno ao recarregar/fechar a aba
+        instalar_filtro_winerror_10054(asyncio.get_running_loop())
         if gerenciador is not None:
             yield
             return

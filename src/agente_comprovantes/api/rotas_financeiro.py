@@ -85,6 +85,8 @@ def resolver_escalado(
         acao_financeiro=corpo.acao_financeiro,
         protocolo=corpo.protocolo,
         justificativa=corpo.justificativa,
+        justificativa_interna=corpo.justificativa_interna,
+        mensagem_solicitante=corpo.mensagem_solicitante,
         resolvido_por=corpo.resolvido_por,
         alias_aprendido=corpo.alias_aprendido,
     )

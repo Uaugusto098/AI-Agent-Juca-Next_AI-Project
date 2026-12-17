@@ -574,3 +574,45 @@ def test_ao_evento_publica_o_id_pedido_exato() -> None:
     (evento,) = publicados
     assert evento.id_pedido == ID_LONGO
     assert CONTA not in evento.detalhe
+
+
+# --- Subfase 13A: resolver com justificativa interna e mensagem ao solicitante ------------
+
+
+def test_resolver_separa_justificativa_interna_da_mensagem_ao_solicitante(
+    cliente: TestClient,
+) -> None:
+    r = _pedido(cliente, MARCOS, "comprovante da Folha Co")
+    url = f"/financeiro/escalados/{r['id_escalonamento']}/resolver"
+    longa = cliente.post(
+        url,
+        json={
+            "acao_financeiro": "encerrar",
+            "mensagem_solicitante": "x" * 1001,
+            "resolvido_por": FIN,
+        },
+    )
+    assert longa.status_code == 422
+    ok = cliente.post(
+        url,
+        json={
+            "acao_financeiro": "encerrar",
+            "justificativa_interna": "motivo interno",
+            "mensagem_solicitante": "Olá! O PAG-2025-000004 de R$ 9.000,00 existe.",
+            "resolvido_por": FIN,
+        },
+    )
+    assert ok.status_code == 200 and ok.json()["justificativa"] == "motivo interno"
+    conversa = cliente.get(f"/conversas/{r['id_conversa']}").json()
+    assert "PAG-" not in conversa["resposta"] and "9.000" not in conversa["resposta"]
+    assert all("motivo interno" not in m["texto"] for m in conversa["mensagens"])
+
+
+def test_web_continua_offline_e_sem_innerhtml() -> None:
+    from pathlib import Path
+
+    web = Path(__file__).resolve().parents[1] / "web"
+    for arquivo in (*web.glob("*.html"), *(web / "static").glob("*")):
+        texto = arquivo.read_text(encoding="utf-8")
+        assert "innerHTML" not in texto, arquivo.name
+        assert "url(" not in texto and "@import" not in texto, arquivo.name

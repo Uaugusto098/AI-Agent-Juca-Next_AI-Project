@@ -6,15 +6,52 @@ callbacks do grafo): entrega no event loop com `call_soon_threadsafe`, preservan
 
 import asyncio
 import contextlib
+import sys
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
 
 from agente_comprovantes.api.eventos import EventoPainel
 from agente_comprovantes.dominio.modelos import Decisao, Pedido
 
 Payload = dict[str, Any]
+ManipuladorExcecao = Callable[[asyncio.AbstractEventLoop, dict[str, Any]], object]
+
+_WINERROR_CONEXAO_RESETADA = 10054
+_CALLBACK_PROACTOR = "_ProactorBasePipeTransport._call_connection_lost"
+
+
+def _e_reset_benigno_do_proactor(contexto: dict[str, Any]) -> bool:
+    """Só `ConnectionResetError` 10054 vindo de `_call_connection_lost` (aba fechada no Windows)."""
+    erro = contexto.get("exception")
+    if not isinstance(erro, ConnectionResetError):
+        return False
+    if getattr(erro, "winerror", None) != _WINERROR_CONEXAO_RESETADA:
+        return False
+    origem = f"{contexto.get('message', '')} {contexto.get('handle', '')}"
+    return _CALLBACK_PROACTOR in origem
+
+
+def criar_filtro_excecoes_loop(anterior: ManipuladorExcecao | None = None) -> ManipuladorExcecao:
+    """Handler do event loop que silencia só o reset benigno; o resto segue o fluxo normal."""
+
+    def manipulador(loop: asyncio.AbstractEventLoop, contexto: dict[str, Any]) -> None:
+        if _e_reset_benigno_do_proactor(contexto):
+            return
+        if anterior is not None:
+            anterior(loop, contexto)
+        else:
+            loop.default_exception_handler(contexto)
+
+    return manipulador
+
+
+def instalar_filtro_winerror_10054(loop: asyncio.AbstractEventLoop) -> None:
+    """No Windows, instala o filtro no loop em execução; em outros sistemas não faz nada."""
+    if sys.platform != "win32":
+        return
+    loop.set_exception_handler(criar_filtro_excecoes_loop(loop.get_exception_handler()))
 
 
 class BarramentoWebSocket:
@@ -69,9 +106,14 @@ class BarramentoWebSocket:
                     if receptor.result()["type"] == "websocket.disconnect":
                         break
                     receptor = asyncio.create_task(websocket.receive())
+        except (WebSocketDisconnect, ConnectionResetError, RuntimeError):
+            # aba recarregada/fechada: encerramento normal, sem traceback no console
+            pass
         finally:
             receptor.cancel()
             proximo.cancel()
+            # consome as tarefas para não sobrar "Task exception was never retrieved"
+            await asyncio.gather(receptor, proximo, return_exceptions=True)
             self.desconectar(fila)
 
 

@@ -4,7 +4,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from agente_comprovantes.agente.copiloto_llm import MotivoFallback, OrigemRascunho
 from agente_comprovantes.dominio.modelos import Acao, Canal
@@ -31,7 +31,11 @@ class EscolherOpcaoRequest(BaseModel):
 class ResolverEscaladoRequest(BaseModel):
     acao_financeiro: Literal["enviar", "encerrar"]
     protocolo: str | None = None
+    # `justificativa` fica por retrocompatibilidade; a interna, quando preenchida, prevalece.
     justificativa: str = ""
+    justificativa_interna: str | None = Field(default=None, max_length=2000)
+    # Texto ao solicitante: sempre sanitizado no gerenciador; vazio mantém o padrão.
+    mensagem_solicitante: str | None = Field(default=None, max_length=1000)
     resolvido_por: str
     alias_aprendido: str | None = None
 
