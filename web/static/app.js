@@ -187,6 +187,8 @@
   function humanizar(texto) {
     let t = String(texto === null || texto === undefined ? "" : texto);
     Object.keys(REGRAS).forEach(function (codigo) {
+      // palavras comuns isoladas (ex.: "cortesia") não são trocadas no meio de frases
+      if (!codigo.includes("_")) return;
       t = t.replace(new RegExp("\\b" + codigo + "\\b", "g"), REGRAS[codigo]);
     });
     t = t.replace(/regra_\w+/g, "regra da política");
@@ -794,11 +796,13 @@
         botaoAlias.addEventListener("click", async function () {
           msg.textContent = "";
           botaoAlias.disabled = true;
+          const seqDetalhe = sequenciaDetalhe;
           try {
             const r = await api(rotaSugestao + "/sugerir-alias", {
               metodo: "POST",
               corpo: { termo: alias.value.trim() || null },
             });
+            if (seqDetalhe !== sequenciaDetalhe || !enviarRadio.checked) return;
             limpar(listaCandidatos);
             r.candidatos.slice(0, 5).forEach(function (c) {
               listaCandidatos.appendChild(
@@ -810,9 +814,10 @@
               "A gravação só ocorre ao clicar em Resolver.";
             notaAlias.hidden = false;
           } catch (e) {
+            if (seqDetalhe !== sequenciaDetalhe || !enviarRadio.checked) return;
             msg.textContent = e.message;
           } finally {
-            botaoAlias.disabled = !(enviarRadio && enviarRadio.checked);
+            sincronizarEnvio();
           }
         });
       }

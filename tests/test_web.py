@@ -426,3 +426,15 @@ def test_protocolo_e_apelido_seguem_a_acao_escolhida() -> None:
     assert "function sincronizarEnvio" in js
     assert "protocolo.disabled = !ativo" in js and "alias.disabled = !ativo" in js
     assert 'corpo.acao_financeiro === "enviar"' in js
+
+
+def test_humanizar_preserva_cortesia_e_alias_checa_radio_apos_await() -> None:
+    js = _texto(JS)
+    assert _chaves_quoted(js, "cortesia")
+    corpo = js.split("function humanizar(")[1].split("\n  }\n")[0]
+    assert 'codigo.includes("_")' in corpo
+    handler = js.split("botaoAlias.addEventListener(")[1].split("return form;")[0]
+    depois_await = handler.split("await api(")[1]
+    assert "!enviarRadio.checked" in depois_await
+    assert "seqDetalhe !== sequenciaDetalhe" in depois_await
+    assert "finally" in depois_await and "sincronizarEnvio()" in depois_await.split("finally")[1]
