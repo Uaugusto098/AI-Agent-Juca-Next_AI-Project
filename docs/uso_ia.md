@@ -66,7 +66,7 @@ Com o manual consolidado, derivei diretamente dois pilares de execução: (1) a 
 
 #### Decisões por fase no Claude Code (Fases 1 a 13)
 
-O histórico completo de rastreabilidade está armazenado em [`docs/HISTORICO_IA.md`](./HISTORICO_IA.md) (com os trailers `Decisao:`, `IA-Ferramenta:`, `IA-Aceito:` e `IA-Rejeitado:` dos commits). Abaixo, o recorte com dois exemplos representativos (um aceito e um rejeitado/ajustado) em cada uma das 13 fases:
+O histórico completo de rastreabilidade está registrado em `docs/HISTORICO_IA.md` (arquivo interno de apoio, com os trailers `Decisao:`, `IA-Ferramenta:`, `IA-Aceito:` e `IA-Rejeitado:` dos commits). Abaixo, o recorte com dois exemplos representativos (um aceito e um rejeitado/ajustado) em cada uma das 13 fases:
 
 | Fase | Aceito / Incorporado | Rejeitado / Ajustado |
 | :--- | :--- | :--- |
