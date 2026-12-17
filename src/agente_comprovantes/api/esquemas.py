@@ -156,3 +156,4 @@ class SolicitanteItem(_Resposta):
 class SaudeResponse(BaseModel):
     status: str
     ambiente: str
+    com_llm: bool = False

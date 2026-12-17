@@ -103,13 +103,18 @@
 
   async function carregarSelo() {
     const selos = document.querySelectorAll("#selo-ambiente, .selo-ambiente");
-    if (selos.length === 0) return;
+    const seloLlm = document.getElementById("selo-llm");
+    if (selos.length === 0 && !seloLlm) return;
     let rotulo = "SEM CONEXÃO";
+    let rotuloLlm = "LLM: —";
     let sandbox = false;
+    let llmAtiva = false;
     try {
       const saude = await api("/saude");
       rotulo = String(saude.ambiente).toUpperCase();
       sandbox = saude.ambiente === "sandbox";
+      llmAtiva = saude.com_llm === true;
+      rotuloLlm = llmAtiva ? "LLM: ATIVA" : "LLM: DESLIGADA";
     } catch (e) {
       /* mantém o rótulo de falha */
     }
@@ -117,6 +122,10 @@
       selo.textContent = rotulo;
       if (sandbox) selo.classList.add("sandbox");
     });
+    if (seloLlm) {
+      seloLlm.textContent = rotuloLlm;
+      if (llmAtiva) seloLlm.classList.add("ativa");
+    }
   }
 
   // ---------------------------------------------------------------- tradução humana
@@ -148,6 +157,7 @@
     "caso_inedito": "Caso fora do padrão",
     "envio_permitido": "Envio autorizado",
     "resolucao_financeiro": "Resolvido pelo Financeiro",
+    "cortesia": "Cortesia (sem pedido)",
   };
 
   const ACOES = {

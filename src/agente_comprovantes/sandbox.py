@@ -5,14 +5,16 @@
 Os cenários passam apenas por `GerenciadorSessoes` e `GrafoAgente`, sem LLM e sem custo.
 """
 
+import random
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 import duckdb
+import pyarrow as pa
 import yaml
 
 from agente_comprovantes.adaptadores.repositorio.duckdb import RepositorioDuckDB
@@ -254,21 +256,114 @@ def _comprovantes() -> list[dict[str, Any]]:
     ]
 
 
-def popular_sandbox(conexao: duckdb.DuckDBPyConnection) -> None:
-    """Cria e popula do zero os cadastros, `comprovantes` e a visão `pagamentos`.
+# --- porte e seed -------------------------------------------------------------
 
-    Também apaga as tabelas de conversa, memória e auditoria, para cada execução partir do
-    mesmo ponto. Recusa uma conexão que já tenha tabelas da base oficial.
-    """
+# Total de linhas em `comprovantes` (os comprovantes-base entram na conta).
+TOTAL_POR_TAMANHO: dict[str, int] = {"pequena": 50, "media": 5_000, "grande": 150_000}
+_FORNECEDORES_EXTRAS = 50
+# Datas sintéticas só em 2021-2022: nenhum pedido dos cenários (datas de 2025 ou sem ano
+# contra `AGORA_SANDBOX`) as alcança, então os 7 cenários não mudam de resultado.
+_INICIO_EXTRAS = date(2021, 1, 1)
+_DIAS_EXTRAS = 730
+_PRIMEIRO_NUMERO_EXTRA = 100_001  # os cenários usam PAG-2025-9000xx
+_FORMAS = ("PIX", "TED", "BOLETO")
+
+
+def _validar_tamanho(tamanho: str) -> int:
+    if tamanho not in TOTAL_POR_TAMANHO:
+        raise ValueError(
+            f"tamanho de sandbox inválido: {tamanho!r} (use {list(TOTAL_POR_TAMANHO)})"
+        )
+    return TOTAL_POR_TAMANHO[tamanho]
+
+
+def _fornecedores_extras(rng: random.Random) -> list[tuple[str, str, str]]:
+    """`FORNECEDOR SANDBOX 001..050`, com CNPJ fictício `99…` e centro padrão sorteado."""
+    centros = [c[0] for c in _CENTROS]
+    return [
+        (f"FORNECEDOR SANDBOX {n:03d}", f"99{1000 + n:012d}", rng.choice(centros))
+        for n in range(1, _FORNECEDORES_EXTRAS + 1)
+    ]
+
+
+def _comprovantes_extras(
+    rng: random.Random, fornecedores: list[tuple[str, str, str]], quantidade: int
+) -> pa.Table:
+    """Linhas sintéticas determinísticas, geradas por coluna (sem um dict por linha)."""
+    colunas: dict[str, list[Any]] = {nome: [] for nome in _ESQUEMA_COMPROVANTES.names}
+    for i in range(quantidade):
+        nome, documento, centro = rng.choice(fornecedores)
+        dia = _INICIO_EXTRAS + timedelta(days=rng.randrange(_DIAS_EXTRAS))
+        forma = rng.choice(_FORMAS)
+        barras = "".join(rng.choices("0123456789", k=44)) if forma == "BOLETO" else None
+        conta = None
+        if forma != "BOLETO" or rng.random() < 0.5:
+            conta = (
+                f"{rng.randrange(1, 9999):04d}-{rng.randrange(10000, 99999)}-{rng.randrange(10)}"
+            )
+        colunas["protocolo"].append(f"PAG-{dia.year}-{_PRIMEIRO_NUMERO_EXTRA + i:06d}")
+        colunas["data"].append(dia)
+        colunas["valor"].append(Decimal(rng.randrange(1_000, 5_000_000)).scaleb(-2))
+        colunas["favorecido"].append(nome)
+        colunas["favorecido_normalizado"].append(nome_normalizado(nome))
+        colunas["documento"].append(documento)
+        colunas["centro_custo"].append(centro)
+        colunas["forma"].append(forma)
+        colunas["conta_destino"].append(conta)
+        colunas["codigo_barras"].append(barras)
+        colunas["emitido"].append(datetime(dia.year, dia.month, dia.day, 10, 0))
+        colunas["arquivo"].append(f"sbx_syn_{i + 1:06d}.xml")
+    constantes: dict[str, Any] = {
+        "tipo_documento": "CNPJ",
+        "cc_origem": "arquivo",
+        "via": 1,
+        "descricao": "pagamento sintético da demo",
+        "autenticacao": None,
+        "linha_origem": 1,
+        "aba": None,
+        "layout": "sintetico",
+        "origem": "sandbox",
+    }
+    for nome_coluna, valor in constantes.items():
+        colunas[nome_coluna] = [valor] * quantidade
+    arrays = [pa.array(colunas[campo.name], type=campo.type) for campo in _ESQUEMA_COMPROVANTES]
+    return pa.Table.from_arrays(arrays, schema=_ESQUEMA_COMPROVANTES)
+
+
+def _recusar_base_oficial(conexao: duckdb.DuckDBPyConnection) -> None:
     existentes = {
         str(linha[0])
         for linha in conexao.execute("SELECT table_name FROM information_schema.tables").fetchall()
     }
     if existentes & _TABELAS_BASE_REAL:
         raise ValueError("a conexão parece ser a base oficial: o sandbox não a sobrescreve")
-    conexao.execute("DROP VIEW IF EXISTS pagamentos")
+
+
+def limpar_dinamicas(conexao: duckdb.DuckDBPyConnection) -> None:
+    """Apaga conversas, escalonamentos, memória e auditoria: volta ao estado inicial da demo."""
+    _recusar_base_oficial(conexao)
     for tabela in _TABELAS_DINAMICAS:
         conexao.execute(f"DROP TABLE IF EXISTS {tabela}")
+
+
+def popular_sandbox(
+    conexao: duckdb.DuckDBPyConnection, *, tamanho: str = "pequena", seed: int = 42
+) -> None:
+    """Cria e popula do zero os cadastros, `comprovantes` e a visão `pagamentos`.
+
+    Os 12 comprovantes-base dos cenários ficam sempre intactos; o restante até o total do
+    `tamanho` é sintético e determinístico (`random.Random(seed)`), com fornecedores próprios.
+    Também apaga as tabelas de conversa, memória e auditoria, para cada execução partir do
+    mesmo ponto. Recusa uma conexão que já tenha tabelas da base oficial.
+    """
+    total = _validar_tamanho(tamanho)
+    _recusar_base_oficial(conexao)
+    conexao.execute("DROP VIEW IF EXISTS pagamentos")
+    limpar_dinamicas(conexao)
+    rng = random.Random(seed)
+    extras = _fornecedores_extras(rng)
+    base = _comprovantes()
+    adicionais = _comprovantes_extras(rng, extras, max(total - len(base), 0))
 
     def linhas(esquema_colunas: list[str], dados: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
         return [dict(zip(esquema_colunas, linha, strict=True)) for linha in dados]
@@ -288,24 +383,32 @@ def popular_sandbox(conexao: duckdb.DuckDBPyConnection) -> None:
     _tabela(
         conexao,
         "fornecedores",
-        linhas(["razao_social", "documento", "centro_custo_padrao"], _FORNECEDORES),
+        linhas(["razao_social", "documento", "centro_custo_padrao"], [*_FORNECEDORES, *extras]),
         _ESQUEMA_FORNECEDORES,
     )
-    _tabela(conexao, "comprovantes", _comprovantes(), _ESQUEMA_COMPROVANTES)
+    comprovantes = pa.concat_tables(
+        [pa.Table.from_pylist(base, schema=_ESQUEMA_COMPROVANTES), adicionais]
+    )
+    conexao.register("lote_comprovantes", comprovantes)
+    try:
+        conexao.execute("CREATE OR REPLACE TABLE comprovantes AS SELECT * FROM lote_comprovantes")
+    finally:
+        conexao.unregister("lote_comprovantes")
     conexao.execute(_VISAO_PAGAMENTOS)
 
 
-def recriar_sandbox(caminho: Path) -> None:
+def recriar_sandbox(caminho: Path, *, tamanho: str = "pequena", seed: int = 42) -> None:
     """Apaga o arquivo anterior e recria o banco em `caminho`. Nunca aceita `agente.duckdb`."""
     base = Configuracao().caminho_duckdb_base
     if caminho.name == base.name or caminho.resolve() == base.resolve():
         raise ValueError(f"{caminho.name} é a base oficial: o sandbox usa outro arquivo")
+    _validar_tamanho(tamanho)
     caminho.parent.mkdir(parents=True, exist_ok=True)
     for arquivo in (caminho, caminho.with_name(caminho.name + ".wal")):
         arquivo.unlink(missing_ok=True)
     conexao = duckdb.connect(str(caminho))
     try:
-        popular_sandbox(conexao)
+        popular_sandbox(conexao, tamanho=tamanho, seed=seed)
     finally:
         conexao.close()
 
@@ -538,7 +641,7 @@ def _executar_cenario(
 ) -> ResultadoCenario:
     nome, arquivo = str(cenario.get("nome", cenario["arquivo"])), str(cenario["arquivo"])
     try:
-        popular_sandbox(conexao)
+        limpar_dinamicas(conexao)  # cadastros e comprovantes não mudam entre cenários
         execucao = _Execucao(conexao)
         for numero, passo in enumerate(cenario["passos"], start=1):
             try:
@@ -553,6 +656,19 @@ def _executar_cenario(
     return ResultadoCenario(nome, arquivo, True)
 
 
-def executar_cenarios(pasta: Path, *, conexao: duckdb.DuckDBPyConnection) -> list[ResultadoCenario]:
-    """Roda cada YAML em ordem, cada um sobre o sandbox recém-populado. Sem LLM."""
-    return [_executar_cenario(c, conexao) for c in carregar_cenarios(pasta)]
+def executar_cenarios(
+    pasta: Path,
+    *,
+    conexao: duckdb.DuckDBPyConnection,
+    tamanho: str = "pequena",
+    seed: int = 42,
+    repopular: bool = True,
+) -> list[ResultadoCenario]:
+    """Roda cada YAML em ordem, cada um com as tabelas dinâmicas zeradas. Sem LLM.
+
+    Popula o sandbox uma vez (`repopular=True`); quem já populou a conexão passa `False`.
+    """
+    cenarios = carregar_cenarios(pasta)
+    if repopular:
+        popular_sandbox(conexao, tamanho=tamanho, seed=seed)
+    return [_executar_cenario(c, conexao) for c in cenarios]

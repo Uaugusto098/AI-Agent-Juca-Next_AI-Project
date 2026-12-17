@@ -375,3 +375,47 @@ def test_mensagem_com_mais_de_cinco_linhas_e_recusada_sem_resolver() -> None:
             resolvido_por=FIN13,
         )  # fmt: skip
     assert sessoes.obter_escalado(id_esc).status == "aberto"  # type: ignore[union-attr]
+
+
+# --- Subfase 13B: cortesia conversacional --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "obrigado", "Obrigada!", "valeu", "Muito obrigado", "obrigado pela resposta",
+        "Resolvido", "ok, obrigado", "agradeço", "Agradeço a ajuda!", "vlw, tchau",
+    ],
+)  # fmt: skip
+def test_cortesia_conclui_sem_grafo_sem_escalonamento(texto: str) -> None:
+    eventos: list[str] = []
+    sessoes, _, _ = _montar(eventos)
+    r = sessoes.iniciar_conversa(ANA, texto)
+    assert r.status == "concluida" and r.acao is None and r.regra == "cortesia"
+    assert r.id_escalonamento is None and r.opcoes == []
+    assert r.resposta == "Por nada! Se precisar de outro comprovante, é só chamar."
+    assert [m.papel for m in r.mensagens] == ["usuario", "agente"]
+    assert eventos == []  # o grafo (e portanto a LLM) nem rodou
+    assert sessoes.listar_escalados(None) == []
+    assert sessoes.obter_conversa(r.id_conversa) == r
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "obrigado, preciso do comprovante da Acme",
+        "obrigado pelo comprovante",
+        "obrigado pelo PAG-2025-000001",
+        "obrigado, foi dia 10/03",
+        "valeu, R$ 100,00",
+        "ok",
+        "não resolvido",
+        "preciso de um comprovante",
+    ],
+)
+def test_nao_e_cortesia_segue_para_o_grafo(texto: str) -> None:
+    eventos: list[str] = []
+    sessoes, _, _ = _montar(eventos)
+    r = sessoes.iniciar_conversa(ANA, texto)
+    assert r.regra != "cortesia" and r.acao is not None
+    assert eventos[:1] == ["identificar"]

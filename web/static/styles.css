@@ -116,6 +116,9 @@ button { font: inherit; }
 }
 .selo { background: var(--neutro-suave); color: var(--neutro); text-transform: uppercase; letter-spacing: 0.05em; }
 .selo.sandbox { background: var(--sandbox-suave); color: var(--sandbox); border-color: #d9c4fb; }
+/* selo discreto da LLM: neutro quando desligada, verde quando ativa */
+.selo-llm { font-size: 0.7rem; padding: 0 8px; }
+.selo-llm.ativa { background: var(--ok-suave); color: var(--ok); border-color: #b5e3c8; }
 
 .tag-aberto { background: var(--alerta-suave); color: var(--alerta); border-color: #f3dc9a; }
 .tag-resolvido { background: var(--neutro-suave); color: var(--neutro); border-color: var(--borda-forte); }

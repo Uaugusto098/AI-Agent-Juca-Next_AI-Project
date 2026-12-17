@@ -135,7 +135,7 @@ def criar_app(
 
     @app.get("/saude", response_model=SaudeResponse)
     def saude() -> SaudeResponse:
-        return SaudeResponse(status="ok", ambiente=config.ambiente)
+        return SaudeResponse(status="ok", ambiente=config.ambiente, com_llm=com_llm)
 
     @app.websocket("/ws/eventos")
     async def eventos(websocket: WebSocket) -> None:

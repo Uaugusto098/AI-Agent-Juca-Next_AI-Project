@@ -2,10 +2,11 @@
 
 import json
 import sys
+import time
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, get_args
 from urllib.parse import urlparse
 
 import duckdb
@@ -16,10 +17,10 @@ from .agente.grafo import formatar_rastro, houve_vazamento
 from .auditoria import configurar_logging
 from .avaliacao.avaliar import avaliar_dev, avaliar_holdout
 from .avaliacao.prever import executar_previsao
-from .config import Configuracao
+from .config import Configuracao, TamanhoSandbox
 from .container import montar_grafo_duckdb, montar_provedor_llm
 from .dominio.modelos import Pedido
-from .sandbox import executar_cenarios, recriar_sandbox
+from .sandbox import executar_cenarios, limpar_dinamicas, recriar_sandbox
 from .tratamento.carga import carregar as executar_carga
 
 CAMINHO_SPLIT = Path("avaliacao/split.json")
@@ -282,16 +283,41 @@ def servir(
 @app.command()
 def sandbox(
     pasta: Annotated[Path, typer.Option(help="Pasta com os cenários `*.yaml`.")] = CAMINHO_CENARIOS,
+    tamanho: Annotated[
+        str | None,
+        typer.Option(
+            help="Porte do banco: pequena (~50), media (~5.000) ou grande (~150.000 comprovantes). "
+            "Padrão: SANDBOX_TAMANHO ou pequena."
+        ),
+    ] = None,
+    seed: Annotated[
+        int | None,
+        typer.Option(help="Semente dos dados sintéticos. Padrão: SANDBOX_SEED ou 42."),
+    ] = None,
 ) -> None:
     """Recria o banco do sandbox, roda os cenários da demo (sem LLM) e mostra PASS/FAIL."""
     configuracao = Configuracao()
     caminho = configuracao.caminho_duckdb_sandbox
     if caminho.resolve() == configuracao.caminho_duckdb_base.resolve():
         raise typer.BadParameter("o sandbox não pode usar o mesmo arquivo da base oficial")
-    recriar_sandbox(caminho)
+    porte = tamanho if tamanho is not None else configuracao.sandbox_tamanho
+    if porte not in get_args(TamanhoSandbox):
+        raise typer.BadParameter(
+            f"tamanho inválido: {porte!r} (use {', '.join(get_args(TamanhoSandbox))})",
+            param_hint="--tamanho",
+        )
+    semente = seed if seed is not None else configuracao.sandbox_seed
+    inicio = time.perf_counter()
+    recriar_sandbox(caminho, tamanho=porte, seed=semente)
+    geracao_s = time.perf_counter() - inicio
     with duckdb.connect(str(caminho)) as conexao:
-        resultados = executar_cenarios(pasta, conexao=conexao)
-    recriar_sandbox(caminho)  # a demo começa sempre do estado inicial, não do último cenário
+        contagem = conexao.execute("SELECT count(*) FROM comprovantes").fetchone()
+        total = int(contagem[0]) if contagem else 0
+        resultados = executar_cenarios(pasta, conexao=conexao, repopular=False)
+        limpar_dinamicas(conexao)  # a demo começa do estado inicial, não do último cenário
+    typer.echo(
+        f"sandbox {porte} | seed {semente} | {total} comprovantes | gerado em {geracao_s:.2f}s"
+    )
     for r in resultados:
         typer.echo(f"{'PASS' if r.passou else 'FAIL'}  {r.arquivo}  {r.nome}")
         for falha in r.falhas:

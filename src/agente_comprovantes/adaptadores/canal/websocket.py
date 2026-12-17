@@ -54,6 +54,12 @@ def instalar_filtro_winerror_10054(loop: asyncio.AbstractEventLoop) -> None:
     loop.set_exception_handler(criar_filtro_excecoes_loop(loop.get_exception_handler()))
 
 
+def _consumir_resultado(tarefa: "asyncio.Task[Any]") -> None:
+    """Marca a exceção da tarefa como lida: evita "Task exception was never retrieved"."""
+    if not tarefa.cancelled():
+        tarefa.exception()
+
+
 class BarramentoWebSocket:
     def __init__(self) -> None:
         self._filas: list[asyncio.Queue[Payload]] = []
@@ -110,10 +116,11 @@ class BarramentoWebSocket:
             # aba recarregada/fechada: encerramento normal, sem traceback no console
             pass
         finally:
-            receptor.cancel()
-            proximo.cancel()
-            # consome as tarefas para não sobrar "Task exception was never retrieved"
-            await asyncio.gather(receptor, proximo, return_exceptions=True)
+            # sem `await` aqui: esperar no `finally` abre uma janela em que o encerramento do
+            # servidor cancela esta tarefa e o cliente vê `CancelledError`.
+            for tarefa in (receptor, proximo):
+                tarefa.cancel()
+                tarefa.add_done_callback(_consumir_resultado)
             self.desconectar(fila)
 
 

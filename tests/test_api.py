@@ -616,3 +616,11 @@ def test_web_continua_offline_e_sem_innerhtml() -> None:
         texto = arquivo.read_text(encoding="utf-8")
         assert "innerHTML" not in texto, arquivo.name
         assert "url(" not in texto and "@import" not in texto, arquivo.name
+
+
+def test_cortesia_pela_api_nao_escala(cliente: TestClient) -> None:
+    r = _pedido(cliente, ANA, "muito obrigado")
+    assert r["status"] == "concluida" and r["acao"] is None and r["regra"] == "cortesia"
+    assert r["id_escalonamento"] is None and _linhas(r["resposta"]) <= 5
+    assert cliente.get("/financeiro/escalados").json() == []
+    assert cliente.get(f"/conversas/{r['id_conversa']}").json()["regra"] == "cortesia"

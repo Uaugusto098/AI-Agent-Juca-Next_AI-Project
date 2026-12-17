@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from agente_comprovantes.adaptadores.canal.websocket import BarramentoWebSocket, CanalWebSocket
 from agente_comprovantes.agente.grafo import SEQUENCIA, GrafoAgente
 from agente_comprovantes.agente.inedito import REGRA_INEDITO
-from agente_comprovantes.agente.sessao import GerenciadorSessoes
+from agente_comprovantes.agente.sessao import REGRA_CORTESIA, GerenciadorSessoes
 from agente_comprovantes.api.app import criar_app
 from agente_comprovantes.api.eventos import TipoEvento, criar_ao_evento
 from agente_comprovantes.dominio.modelos import CentroCusto, Pagamento, Solicitante
@@ -276,7 +276,7 @@ def test_codigos_internos_so_aparecem_como_chave_de_traducao() -> None:
 CSS = WEB / "static" / "styles.css"
 IDS_USADOS_PELO_JS = [
     "solicitante", "chat", "opcoes", "status-conversa", "erro", "formulario", "texto",
-    "enviar", "limpar", "lista", "detalhe", "feed", "conexao", "lista-aliases",
+    "enviar", "limpar", "lista", "detalhe", "feed", "conexao", "lista-aliases", "selo-llm",
     "tabela-base", "busca-termo", "contexto-base", "msg-base", "selo-ambiente",
 ]  # fmt: skip
 
@@ -331,3 +331,42 @@ def test_guia_como_operar_tem_4_cards_com_legenda_de_badges() -> None:
     guia = html.split('class="guia-passos"')[1].split("</ol>")[0]
     assert guia.count("<li>") == 4
     assert "tag-bloqueado" in guia and "tag-pode-enviar" in guia and "selo sandbox" in guia
+
+
+# ---- Subfase 13B: selo da LLM e tradução de "cortesia" ------------------------------------
+
+
+def _montar_com_llm(com_llm: bool) -> TestClient:
+    repo = _Repositorio()
+    gerenciador = GerenciadorSessoes(
+        duckdb.connect(":memory:"),
+        GrafoAgente(repo, fornecedores_conhecidos=[]),
+        repo,
+        {c.codigo: c for c in CENTROS},
+    )
+    return TestClient(
+        criar_app(gerenciador=gerenciador, solicitantes=SOLICITANTES, com_llm=com_llm)
+    )
+
+
+def test_saude_informa_se_a_llm_esta_ativa(cliente: TestClient) -> None:
+    assert cliente.get("/saude").json() == {"status": "ok", "ambiente": "sandbox", "com_llm": False}
+    with _montar_com_llm(True) as ligado:
+        assert ligado.get("/saude").json()["com_llm"] is True
+    with _montar_com_llm(False) as desligado:
+        assert desligado.get("/saude").json()["com_llm"] is False
+
+
+def test_selo_llm_nos_dois_apps_e_no_js() -> None:
+    for pagina in ("departamento.html", "financeiro.html"):
+        html = _texto(WEB / pagina)
+        assert 'id="selo-llm"' in html and 'id="selo-ambiente"' in html
+    js = _texto(JS)
+    assert 'getElementById("selo-llm")' in js
+    assert "LLM: ATIVA" in js and "LLM: DESLIGADA" in js and "saude.com_llm" in js
+    assert ".selo-llm" in _texto(CSS)
+
+
+def test_regra_cortesia_e_traduzida_na_tela() -> None:
+    assert REGRA_CORTESIA == "cortesia" and _chaves_quoted(_texto(JS), REGRA_CORTESIA)
+    assert "Cortesia (sem pedido)" in _texto(JS)

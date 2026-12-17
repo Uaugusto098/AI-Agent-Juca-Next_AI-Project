@@ -8,6 +8,7 @@ Destinatário fixo: toda resposta é anexada à conversa do solicitante original
 import json
 import re
 import threading
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -52,6 +53,158 @@ _STATUS_POR_ACAO: dict[Acao, StatusConversa] = {
 }
 REGRAS_SEM_ENVIO = frozenset({REGRA_1, REGRA_2, REGRA_SOLICITANTE})
 MAX_OPCOES_CLICAVEIS = 5
+REGRA_CORTESIA = "cortesia"
+_RESPOSTA_CORTESIA = "Por nada! Se precisar de outro comprovante, é só chamar."
+
+# Cortesia por lista fechada: uma palavra fora daqui ("comprovante", "preciso", "não"...) manda o
+# texto ao grafo. Só entra aqui quem agradece, confirma que resolveu ou se despede.
+_NUCLEO_CORTESIA = frozenset(
+    {
+        "obrigado", "obrigada", "obrigadao", "obg", "brigado", "brigada", "valeu", "vlw",
+        "agradeco", "agradecido", "agradecida", "grato", "grata", "resolvido", "resolvida",
+        "tchau","super",
+    "bastante",
+    "realmente",
+    "sinceramente",
+    "novamente",
+    "sempre",
+    "mais",
+    "breve",
+    "amanha",
+    "depois",
+    "aqui",
+    "ai",
+    "blz",
+    "top",
+    "joia",
+    "massa",
+    "legal",
+    "excelente",
+    "maravilha",
+    "maravilhoso",
+    "maravilhosa",
+    "sensacional",
+    "otima",
+    "perfeita",
+    "certinho",
+    "tranquilo",
+    "tranquila",
+    "suave",
+    "combinado",
+    "entendido",
+    "ciente",
+    "recebido",
+    "recebida",
+    "ajudou",
+    "salvou",
+    "funcionou",
+    "deu",
+    "recebi",
+    "entendi",
+    "consegui",
+    "ficou",
+    "ta",
+    "estou",
+    "estamos",
+    "tenha",
+    "tenham",
+    "fique",
+    "fiquem",
+    "agilidade",
+    "rapidez",
+    "presteza",
+    "gentileza",
+    "prontidao",
+    "forca",
+    "apoio",
+    "suporte",
+    "auxilio",
+    "colaboracao",
+    "parceria",
+    "clareza",
+    "explicacao",
+    "orientacao",
+    "informacao",
+    "dica",
+    "favor",
+    "disposicao",
+    "vez",
+    "bom",
+    "boa",
+    "dia",
+    "tarde",
+    "noite",
+    "semana",
+    "trabalho",
+    "descanso",
+    "fim",
+    "pessoal",
+    "galera",
+    "financeiro",
+    "agente",
+    "juca",
+    "vc",
+    "vcs",
+    "voce",
+    "voces",
+    "pra",
+    "para",
+    "com",
+    "em",
+    "no",
+    "na",
+    "nos",
+    "nas",
+    "ao",
+    "aos",
+    "das",
+    "dos",
+    "um",
+    "uma",
+    "esse",
+    "essa",
+    "meu",
+    "minha",
+    "sim",
+    "claro"
+    }
+)  # fmt: skip
+_APOIO_CORTESIA = frozenset(
+    {
+        "muito", "muita", "demais", "mesmo", "pela", "pelo", "pelas", "pelos", "a", "o", "as",
+        "os", "de", "da", "do", "e", "por", "isso", "resposta", "ajuda", "atencao", "retorno",
+        "atendimento", "rapido", "rapida", "ok", "okay", "certo", "tudo", "bem", "beleza", "show",
+        "perfeito", "otimo", "ate", "logo", "viu", "gente", "time", "equipe", "ja", "foi", "esta",
+        "problema", "obgd",
+    "obgdo",
+    "obgda",
+    "brigadao",
+    "obrigadissimo",
+    "obrigadissima",
+    "agradecemos",
+    "gratidao",
+    "tmj",
+    "thanks",
+    "tks",
+    "thx",
+    "flw",
+    "falou",
+    "abraco",
+    "abracos",
+    "abs",
+    "tchauzinho",
+    "adeus",
+    "fechou",
+    "resolvidos",
+    "concluido",
+    "concluida",
+    "finalizado",
+    "finalizada",
+    "encerrado",
+    "encerrada"
+    }
+)  # fmt: skip
+_MAX_PALAVRAS_CORTESIA = 8
 _PROTOCOLO = re.compile(r"PAG-\d{4}-\d{6}")
 _VALOR_BRL = re.compile(r"R\$\s*\d[\d.,]*")
 _OMITIDO = "[informação omitida]"
@@ -213,6 +366,25 @@ def _sanear_mensagem(
     return limpo
 
 
+def eh_cortesia(texto: str) -> bool:
+    """Mensagem curta só de agradecimento/encerramento: sem dígito e só com palavras da lista.
+
+    Dígito algum (protocolo, valor, data) e nenhuma palavra fora do vocabulário (indício de
+    pedido de comprovante) — na dúvida, devolve `False` e o pedido segue para o grafo.
+    """
+    if any(c.isdigit() for c in texto):
+        return False
+    sem_acento = "".join(
+        c for c in unicodedata.normalize("NFKD", texto.lower()) if not unicodedata.combining(c)
+    )
+    palavras = re.sub(r"[^a-z]+", " ", sem_acento).split()
+    if not 1 <= len(palavras) <= _MAX_PALAVRAS_CORTESIA:
+        return False
+    if not all(p in _NUCLEO_CORTESIA or p in _APOIO_CORTESIA for p in palavras):
+        return False
+    return any(p in _NUCLEO_CORTESIA for p in palavras)
+
+
 def _resposta_final(estado: EstadoPedido) -> str:
     return estado.decisao.resposta_rascunho if estado.decisao else ""
 
@@ -327,6 +499,30 @@ class GerenciadorSessoes:
         if decisao.acao == "escalar":
             self._novo_escalonamento(id_conversa, estado)
 
+    def _gravar_cortesia(
+        self, id_conversa: str, pedido: Pedido, mensagens: list[MensagemConversa]
+    ) -> None:
+        """Conversa concluída por cortesia: `acao` nula, regra `cortesia`, sem escalonamento."""
+        agora = self._agora()
+        mensagens.append(MensagemConversa(papel="agente", texto=_RESPOSTA_CORTESIA, em=agora))
+        self._con.execute(
+            "INSERT INTO conversas (id_conversa, id_pedido, solicitante_id, canal, status, acao, "
+            "regra, resposta, estado_json, mensagens_json, criado_em, atualizado_em) "
+            "VALUES (?, ?, ?, ?, 'concluida', NULL, ?, ?, ?, ?, ?, ?)",
+            [
+                id_conversa,
+                pedido.id_pedido,
+                pedido.solicitante_id,
+                pedido.canal,
+                REGRA_CORTESIA,
+                _RESPOSTA_CORTESIA,
+                EstadoPedido(pedido=pedido).model_dump_json(),
+                self._serializar_mensagens(mensagens),
+                agora,
+                agora,
+            ],
+        )
+
     # --- conversa -----------------------------------------------------------
 
     def iniciar_conversa(
@@ -342,24 +538,28 @@ class GerenciadorSessoes:
                 texto=texto,
                 data_envio=agora,
             )
-            estado = self._grafo.executar(pedido)
             mensagens = [MensagemConversa(papel="usuario", texto=texto, em=agora)]
-            self._con.execute(
-                "INSERT INTO conversas (id_conversa, id_pedido, solicitante_id, canal, status, "
-                "estado_json, mensagens_json, criado_em, atualizado_em) "
-                "VALUES (?, ?, ?, ?, 'aguardando', ?, ?, ?, ?)",
-                [
-                    id_conversa,
-                    pedido.id_pedido,
-                    solicitante_id,
-                    canal,
-                    estado.model_dump_json(),
-                    self._serializar_mensagens(mensagens),
-                    agora,
-                    agora,
-                ],
-            )
-            self._gravar_resultado(id_conversa, estado, mensagens)
+            if eh_cortesia(texto):
+                # sem grafo (logo sem LLM), sem decisão e sem escalonamento
+                self._gravar_cortesia(id_conversa, pedido, mensagens)
+            else:
+                estado = self._grafo.executar(pedido)
+                self._con.execute(
+                    "INSERT INTO conversas (id_conversa, id_pedido, solicitante_id, canal, "
+                    "status, estado_json, mensagens_json, criado_em, atualizado_em) "
+                    "VALUES (?, ?, ?, ?, 'aguardando', ?, ?, ?, ?)",
+                    [
+                        id_conversa,
+                        pedido.id_pedido,
+                        solicitante_id,
+                        canal,
+                        estado.model_dump_json(),
+                        self._serializar_mensagens(mensagens),
+                        agora,
+                        agora,
+                    ],
+                )
+                self._gravar_resultado(id_conversa, estado, mensagens)
         resumo = self.obter_conversa(id_conversa)
         assert resumo is not None
         return resumo
