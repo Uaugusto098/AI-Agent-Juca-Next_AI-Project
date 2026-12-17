@@ -12,6 +12,11 @@ cenarios/propostos/
 local.properties
 scripts_testes/
 
+# rascunhos internos de apoio (fora do repositório público)
+docs/diario.md
+docs/manual_desenvolvimento.md
+docs/HISTORICO_IA.md
+
 # Python
 .venv/
 __pycache__/

@@ -56,8 +56,8 @@ Em rotinas financeiras, delegar controle de acesso ou busca de valores diretamen
 - *(Opcional)* **Ollama local** ou **chave de API OpenAI-compatível / Gemini** apenas se quiser ativar `--com-llm`
 
 ```bash
-git clone https://github.com/Uaugusto098/Next_AI-Project.git
-cd Next_AI-Project
+git clone https://github.com/Uaugusto098/AI-Agente-Juca-Next_AI-Project.git
+cd AI-Agente-Juca-Next_AI-Project
 uv sync
 ```
 
@@ -94,7 +94,7 @@ CAMINHO_DUCKDB=dados/processados/sandbox.duckdb
 3. **Configuração alternativa (provedor em nuvem OpenAI-compatível / Gemini):** caso queira reproduzir a medição oficial em nuvem em vez do Ollama local, sobrescreva as variáveis abaixo no `.env`:
 
 ```env
-LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 LLM_MODELO=gemini-3.5-flash-lite
 LLM_API_KEY=sua_chave_aqui
 LLM_MAX_CHAMADAS=25
